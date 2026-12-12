@@ -1126,7 +1126,7 @@
         "__str__",
         "__init__",
         "__main__",
-        "__new__"
+        "__len__"
       ],
       "answer": 1,
       "explain": "'__init__' ជា Constructor ដែលហៅដោយស្វ័យប្រវត្តិពេលបង្កើត object (instance) ថ្មី។"
