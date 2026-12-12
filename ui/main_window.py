@@ -99,11 +99,13 @@ class MainWindow(QMainWindow):
     def _rebuild_ui(self) -> None:
         """Tear down and rebuild the whole central widget so a new
         theme/font-size setting is visible immediately, without an app
-        restart. The Lesson engine instance (and its progress) is kept;
-        only its UI wrapper is rebuilt, so in-flight chat text is lost
-        the same way it already would be on a restart, but progress and
-        settings are not."""
+        restart. The Lesson engine instance (progress and any quiz in
+        progress) is kept, and both chats are copied to the new panels:
+        the chat used to be lost while its quiz stayed active, so the
+        next message was read as an answer to a question no longer shown."""
         saved_mode_index = self._stack.currentIndex()
+        lesson_history = self._lesson_panel.history()
+        fix_history = self._fix_panel.history()
         old_central = self.centralWidget()
 
         # Re-apply the app-wide QPalette too (menus, scrollbars, etc.
@@ -113,6 +115,8 @@ class MainWindow(QMainWindow):
             app.setPalette(build_palette())
 
         self._build()
+        self._lesson_panel.restore_history(lesson_history)
+        self._fix_panel.restore_history(fix_history)
 
         self._stack.setCurrentIndex(saved_mode_index)
         self._sidebar.set_active_mode("lesson" if saved_mode_index == 0 else "fix")
