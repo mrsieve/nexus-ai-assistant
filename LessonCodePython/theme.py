@@ -14,6 +14,7 @@ Already-built widgets keep whatever stylesheet string was baked in at
 construction time — see MainWindow._rebuild_ui(), which is what
 actually makes a theme change visible without an app restart.
 """
+import re
 from typing import Dict
 from LessonCodePython.settings_manager import load_settings
 
@@ -101,6 +102,24 @@ def reload_theme() -> None:
 
 
 reload_theme()
+
+# Colors the /progress card writes directly into its HTML.
+_CARD_COLOR_KEYS = ("accent_green", "text_primary", "text_secondary",
+                    "border", "bg_main")
+
+
+def recolor_html(text: str) -> str:
+    """Switch a saved HTML message (the /progress card) to the current
+    theme's colors, so it stays readable after a Dark/Light change.
+    Every other message is returned unchanged."""
+    if not text.startswith("<p style="):
+        return text
+    new_color = {palette[key]: C[key]
+                 for palette in (DARK_COLORS, LIGHT_COLORS)
+                 for key in _CARD_COLOR_KEYS}
+    pattern = "|".join(re.escape(old) for old in new_color)
+    return re.sub(pattern, lambda m: new_color[m.group(0)], text)
+
 
 # Backwards-compatible aliases some modules may still reference.
 COLORS = C
