@@ -11,7 +11,7 @@ from PyQt5.QtWidgets import (
 )
 from PyQt5.QtCore import Qt, QThread, pyqtSignal, QObject, QTimer
 
-from LessonCodePython.theme import C, F
+from LessonCodePython.theme import C, F, recolor_html
 from ui.message_bubble import MessageBubble
 from ui.input_bar import InputBar
 
@@ -191,21 +191,7 @@ class ChatPanel(QWidget):
         """Restore the chat exactly as it was before the last Clear Chat."""
         if self._undo_snapshot is None:
             return
-        snapshot = self._undo_snapshot
-
-        while self._msg_lay.count() > 1:
-            item = self._msg_lay.takeAt(0)
-            w = item.widget()
-            if w:
-                w.hide()
-                w.deleteLater()
-        self._history = []
-
-        for role, text in snapshot:
-            if role == "user":
-                self._add_user_bubble(text)
-            else:
-                self._add_ai_bubble(text)
+        self.restore_history(self._undo_snapshot)
 
         restore = getattr(self._engine, "restore_quiz", None)
         if restore:
@@ -213,6 +199,31 @@ class ChatPanel(QWidget):
         self._remove_banner_widgets()
         self._undo_snapshot = None
         self._undo_quiz = None
+
+    def history(self) -> list:
+        """A copy of the chat as (role, text) pairs, for restore_history()."""
+        return list(self._history)
+
+    def restore_history(self, history: list) -> None:
+        """Replace the current chat with a saved one (used by Undo, and by
+        MainWindow to keep the chat when the theme changes)."""
+        while self._msg_lay.count() > 1:  # keep the trailing stretch
+            item = self._msg_lay.takeAt(0)
+            w = item.widget()
+            if w:
+                w.hide()
+                w.deleteLater()
+        self._history = []
+
+        for role, text in history:
+            if role == "user":
+                self._add_user_bubble(text)
+            else:
+                self._add_ai_bubble(recolor_html(text))
+
+        # The new bubbles only get their real height once Qt has laid them
+        # out, so scroll to the last message a moment later.
+        QTimer.singleShot(50, self._bottom)
 
     def is_busy(self) -> bool:
         """True while a reply is still being computed in the background."""
