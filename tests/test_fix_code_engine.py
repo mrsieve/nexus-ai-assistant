@@ -450,3 +450,66 @@ def test_normal_power_still_evaluated():
 def test_output_follows_source_order(code, expected):
     result = FixCodeEngine().get_response(code)
     assert f"📤 Output:\n```\n{expected}\n```" in result
+
+
+# ── Scrambled print, and correct code must stay unchanged ─────────────
+def _fixed(code: str) -> str:
+    """Only the "Fixed Code" block of the report."""
+    report = FixCodeEngine().get_response(code)
+    return report.split("```python\n", 1)[1].split("\n```", 1)[0]
+
+
+@pytest.mark.parametrize("code, expected", [
+    ('pridgfhdlgkj("Hello")', 'print("Hello")'),
+    ('pridgfhdlgkj "Hello"', 'print("Hello")'),
+    ("pridgfhdlgkj", "print()"),
+    ('prnit "Hello"', 'print("Hello")'),
+    ('prdfsg("a", 1)', 'print("a", 1)'),
+])
+def test_scrambled_print_is_fixed(code, expected):
+    assert _fixed(code) == expected
+
+
+@pytest.mark.parametrize("code", [
+    "price(5)",
+    "printReport()",
+    "obj.prnt(1)",
+    "def prin(x):\n    return x\nprin(2)",
+    "def f(prixy):\n    return [\n        prixy\n    ]",
+    "nums = [\n    1,\n    2,\n]\nprint(nums)",
+    'x = 5\nif x > 3: print("yes")',
+    'x = 5\nif x > 3:  # big\n    print("yes")',
+    "x = 1  # don't",
+    'print("x--", "ture", "prnt(")',
+    '"""\nretrun;\nprint "hi"\n"""\nx = 1',
+])
+def test_correct_code_is_not_changed(code):
+    assert _fixed(code) == code
+
+
+def test_all_sample_code_is_not_changed():
+    """Every lesson example and Final Project must survive Fix Code."""
+    import json
+    from LessonCodePython.lesson_engine import LESSONS_PATH
+    lessons = json.loads(LESSONS_PATH.read_text(encoding="utf-8"))
+    samples = [v["example"] for v in lessons.values()
+               if isinstance(v, dict) and "example" in v]
+    samples += [v["code"] for v in lessons["/solutions"].values()]
+    for code in samples:
+        assert _fixed(code) == code.strip()
+
+
+@pytest.mark.parametrize("code, expected", [
+    ("x = 5\nif x=5:\n    pass", "x = 5\nif x==5:\n    pass"),
+    ("nums = [\n    1,\n]\nif nums\n    pass", "nums = [\n    1,\n]\nif nums:\n    pass"),
+    ('print("Hi"  # note', 'print("Hi")  # note'),
+])
+def test_broken_code_is_fixed_in_the_right_place(code, expected):
+    assert _fixed(code) == expected
+
+
+@pytest.mark.parametrize("code", ['print("Hi"))', "def f():\nreturn 1"])
+def test_unfixable_code_is_reported(code):
+    """Never say "no problem" about code that still has a syntax error."""
+    report = FixCodeEngine().get_response(code)
+    assert "មិនឃើញបញ្ហា" not in report and "syntax error" in report
