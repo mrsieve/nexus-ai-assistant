@@ -3,7 +3,7 @@ FixCode/fix_code_engine.py  — 100% LOCAL, no API
 Rules:
   R0. Any word ending with ( that is NOT a known builtin/keyword
       but looks like a typo of print → replace with print(
-      e.g. printf(  Printtf(  PrInt(  prnit(  → print(
+      e.g. printf(  Printtf(  PrInt(  prnit(  pridgfhdlgkj(  → print(
   R1. Normalize print case variants → print
   R2. Remove trailing semicolons
   R3. Fix unclosed quotes / parentheses
@@ -26,7 +26,7 @@ import re
 import ast
 import builtins as _builtins_mod
 import operator
-from typing import List, Tuple, Set, Optional, Dict, Any, Callable
+from typing import List, Tuple, Set, Optional, Dict, Any, Callable, Match, Pattern
 
 START_TRIGGERS = ("/start", "/help", "help", "menu")
 
@@ -100,7 +100,8 @@ _PRINT_SAFE_WORDS = {
     "endpoints", "checkpoint", "checkpoints", "breakpoint", "breakpoints",
     "viewpoint", "waypoint", "pinpoint", "standpoint",
     "paint", "paints", "painter",
-    "prime", "primes", "pride",
+    "prime", "primes", "pride", "price", "prices", "priced", "pricing",
+    "prize", "prizes", "ping", "pin",
 }
 
 
@@ -118,33 +119,131 @@ def _print_similarity(word: str) -> bool:
     return _levenshtein(w, "print") <= 2
 
 
-# Matches any identifier immediately followed by (
-_CALL_RE = re.compile(r'\b([A-Za-z_][A-Za-z0-9_]*)\s*\(')
+# Longer scrambles such as "pridgfhdlgkj" are too far from "print" for the
+# edit-distance check. A word still counts as a scrambled print when it
+# starts with "pri", or with "pr" + a consonant (no English word does),
+# unless it starts like a real word (price, private, primary, ...).
+_SCRAMBLED_PRINT_RE = re.compile(r'pr(?:i|[^aeiouy\W\d_])[a-z]*$')
+_REAL_PRI_PREFIXES = ("pric", "prim", "princ", "prio", "pris", "priv",
+                      "priz", "pries")
+
+
+def _is_scrambled_print(word: str) -> bool:
+    """True for a word like 'pridgfhdlgkj' that starts out as 'print'."""
+    w = word.lower()
+    if w in _KNOWN_CALLS or w in _PRINT_SAFE_WORDS:
+        return False
+    if w.startswith("print") and word[5:] != word[5:].lower():
+        return False                    # printReport: a real function name
+    return bool(_SCRAMBLED_PRINT_RE.match(w)) and not w.startswith(_REAL_PRI_PREFIXES)
+
+
+# Matches any identifier immediately followed by ( but not a method: obj.name(
+_CALL_RE = re.compile(r'(?<![\w.])([A-Za-z_][A-Za-z0-9_]*)\s*\(')
+# A typo of print with no parentheses: `prnit "Hi"`, or alone on its line.
+_BARE_PRINT_RE = re.compile(r'^(\s*)([A-Za-z]+)(?:\s+(["\'].*?))?\s*;?\s*$')
+
+# One string literal (an unclosed one runs to the end of the line) or a comment.
+_STRING_OR_COMMENT_RE = re.compile(
+    r'"""(?:.*?"""|.*$)|\'\'\'(?:.*?\'\'\'|.*$)'
+    r'|"(?:[^"\\]|\\.)*(?:"|\\?$)|\'(?:[^\'\\]|\\.)*(?:\'|\\?$)|#.*$')
+
+
+def _sub_code(pattern: Pattern[str], repl: Callable[[Match[str]], str], line: str) -> str:
+    """pattern.sub(), but never inside string literals or comments."""
+    skip = [m.span() for m in _STRING_OR_COMMENT_RE.finditer(line)]
+
+    def guarded(m: Match[str]) -> str:
+        if any(a <= m.start() < b for a, b in skip):
+            return m.group(0)
+        return repl(m)
+    return pattern.sub(guarded, line)
+
+
+def _split_comment(line: str) -> Tuple[str, str]:
+    """Split a line into (code, comment), keeping the spaces before '#'
+    with the comment. A '#' inside a string is not a comment."""
+    for m in _STRING_OR_COMMENT_RE.finditer(line):
+        if m.group(0).startswith("#"):
+            code = line[:m.start()].rstrip()
+            return code, line[len(code):]
+    return line, ""
+
+
+def _depths(code: str) -> List[int]:
+    """Bracket depth at each character; -1 inside a string literal."""
+    depths: List[int] = []
+    depth = 0
+    in_string = set()
+    for m in _STRING_OR_COMMENT_RE.finditer(code):
+        in_string.update(range(*m.span()))
+    for i, ch in enumerate(code):
+        if i in in_string:
+            depths.append(-1)
+            continue
+        if ch in ")]}":
+            depth = max(depth - 1, 0)
+        depths.append(depth)
+        if ch in "([{":
+            depth += 1
+    return depths
+
+
+_OWN_NAME_RE = re.compile(
+    r'^\s*(?:async\s+)?(?:def|class)\s+(\w+)|^\s*(\w+)\s*=(?!=)', re.MULTILINE)
+_IMPORT_LINE_RE = re.compile(r'^\s*(?:from\s+\S+\s+)?import\s+(.+)$', re.MULTILINE)
+
+
+def _own_names(code: str) -> Set[str]:
+    """Names the code itself defines or imports. They are never typos.
+    Uses regex, not AST, because the code may still have syntax errors."""
+    names = {a or b for a, b in _OWN_NAME_RE.findall(code)}
+    for imported in _IMPORT_LINE_RE.findall(code):
+        names.update(re.findall(r'\w+', imported))
+    return names
 
 
 def _fix_print_typos(code: str) -> Tuple[str, List[Issue]]:
-    """R0: replace print-like typos (printf, Printtf, prnit …) with print."""
+    """R0: replace print-like typos (printf, prnit, pridgfhdlgkj …) with print."""
     issues = []
     lines = code.splitlines()
     result = []
+    own = _own_names(code)
     for lineno, line in enumerate(lines, 1):
+        bare = _BARE_PRINT_RE.match(line)
+        if bare:
+            indent, word, args = bare.group(1), bare.group(2), bare.group(3) or ""
+            # A word also used inside other code (a parameter, a list item)
+            # is a variable, not a typo.
+            is_variable = re.search(rf'^.*\S.*\b{word}\b', code, re.MULTILINE)
+            if (word not in own and not is_variable
+                    and (_print_similarity(word) or _is_scrambled_print(word))):
+                issues.append((lineno,
+                               f"'{word}' មិនមែន Python function : "
+                               f"ប្រហែលជា typo នៃ print()",
+                               f"{word}  →  print({args})"))
+                result.append(f"{indent}print({args})")
+                continue
+
         def _repl(m):
             """Repl."""
             word = m.group(1)
-            if _print_similarity(word):
+            starts_line = not line[:m.start()].strip()
+            if word not in own and (_print_similarity(word)
+                                    or (starts_line and _is_scrambled_print(word))):
                 issues.append((lineno,
                                f"'{word}(...)' មិនមែន Python function : "
                                f"ប្រហែលជា typo នៃ print()",
                                f"{word}(  →  print("))
                 return "print("
             return m.group(0)
-        new_line = _CALL_RE.sub(_repl, line)
+        new_line = _sub_code(_CALL_RE, _repl, line)
         result.append(new_line)
     return "\n".join(result), issues
 
 
 # ── R1: remaining case variants of print (Print, PRINT, PrInT …)
-_PRINT_CASE_RE = re.compile(r'\b(print)\s*\(', re.IGNORECASE)
+_PRINT_CASE_RE = re.compile(r'(?<![\w.])(print)\s*\(', re.IGNORECASE)
 
 
 def _fix_print_case(code: str) -> Tuple[str, List[Issue]]:
@@ -152,16 +251,19 @@ def _fix_print_case(code: str) -> Tuple[str, List[Issue]]:
     issues = []
     lines = code.splitlines()
     result = []
+    own = _own_names(code)
     for lineno, line in enumerate(lines, 1):
         def _repl(m):
             """Repl."""
             word = m.group(1)
+            if word in own:
+                return m.group(0)
             if word != "print":
                 issues.append((lineno,
                                f"'{word}' ខុស case → ត្រូវជា 'print' (Python case-sensitive)",
                                f"{word}(  →  print("))
             return "print("
-        new_line = _PRINT_CASE_RE.sub(_repl, line)
+        new_line = _sub_code(_PRINT_CASE_RE, _repl, line)
         result.append(new_line)
     return "\n".join(result), issues
 
@@ -331,6 +433,7 @@ def _fix_keyword_typos(code: str) -> Tuple[str, List[Issue]]:
     issues = []
     lines = code.splitlines()
     result = []
+    own = _own_names(code)
     for lineno, line in enumerate(lines, 1):
         # Skip whole-line comments outright — never touch comment text.
         if line.lstrip().startswith("#"):
@@ -340,13 +443,15 @@ def _fix_keyword_typos(code: str) -> Tuple[str, List[Issue]]:
         def _repl(m):
             """Repl."""
             typo = m.group(1)
+            if typo in own:
+                return typo
             correct = _KEYWORD_TYPOS[typo]
             issues.append((lineno,
                            f"'{typo}' ប្រហែលជា typo នៃ keyword '{correct}'",
                            f"{typo}  →  {correct}"))
             return correct
 
-        new_line = _KEYWORD_TYPO_RE.sub(_repl, line)
+        new_line = _sub_code(_KEYWORD_TYPO_RE, _repl, line)
         result.append(new_line)
     return "\n".join(result), issues
 
@@ -413,6 +518,7 @@ def _fix_line(line: str, lineno: int) -> Tuple[str, List[Issue], Optional[str]]:
     n = len(line)
     out: List[str] = []
     triple_open: Optional[str] = None
+    comment = ""
 
     while i < n:
         c = line[i]
@@ -428,6 +534,10 @@ def _fix_line(line: str, lineno: int) -> Tuple[str, List[Issue], Optional[str]]:
                 q_char = None
             i += 1
             continue
+
+        if c == "#":                    # the rest is a comment, not code
+            comment = line[i:]
+            break
 
         if c in ('"', "'"):
             triple = c * 3
@@ -483,7 +593,12 @@ def _fix_line(line: str, lineno: int) -> Tuple[str, List[Issue], Optional[str]]:
         issues.append((lineno,
                        f"'{{' {brace_depth} ដងមិនបានបិទ",
                        f"បន្ថែម '{'}' * brace_depth}' នៅចុង"))
-    return "".join(out) + "".join(added), issues, triple_open
+    fixed = "".join(out)
+    if added and comment:               # close brackets before the comment
+        body = fixed.rstrip()
+        return (body + "".join(added) + fixed[len(body):] + comment,
+                issues, triple_open)
+    return fixed + "".join(added) + comment, issues, triple_open
 
 
 # ── R15: forgotten `f` prefix on a string containing {placeholder}
@@ -577,8 +692,9 @@ def _fix_raw_input(code: str) -> Tuple[str, List[Issue]]:
 
 
 # ── R13: `++` / `--` (Python has no increment/decrement operators)
-_INCDEC_POSTFIX_RE = re.compile(r'\b([A-Za-z_][A-Za-z0-9_]*)\s*(\+\+|--)')
-_INCDEC_PREFIX_RE = re.compile(r'(\+\+|--)\s*([A-Za-z_][A-Za-z0-9_]*)\b')
+# (not followed by a value: `a--b` is valid and means a - (-b))
+_INCDEC_POSTFIX_RE = re.compile(r'\b([A-Za-z_][A-Za-z0-9_]*)\s*(\+\+|--)(?!\s*[\w(])')
+_INCDEC_PREFIX_RE = re.compile(r'(?<![\w)\]])(\+\+|--)\s*([A-Za-z_][A-Za-z0-9_]*)\b')
 
 
 def _fix_increment_decrement(code: str) -> Tuple[str, List[Issue]]:
@@ -599,7 +715,7 @@ def _fix_increment_decrement(code: str) -> Tuple[str, List[Issue]]:
             found.append((f"{name}{op}", f"{name} {'+=' if op == '++' else '-='} 1"))
             return f"{name} {'+=' if op == '++' else '-='} 1"
 
-        new_line = _INCDEC_POSTFIX_RE.sub(_repl_post, new_line)
+        new_line = _sub_code(_INCDEC_POSTFIX_RE, _repl_post, new_line)
 
         def _repl_pre(m):
             """Repl pre."""
@@ -607,7 +723,7 @@ def _fix_increment_decrement(code: str) -> Tuple[str, List[Issue]]:
             found.append((f"{op}{name}", f"{name} {'+=' if op == '++' else '-='} 1"))
             return f"{name} {'+=' if op == '++' else '-='} 1"
 
-        new_line = _INCDEC_PREFIX_RE.sub(_repl_pre, new_line)
+        new_line = _sub_code(_INCDEC_PREFIX_RE, _repl_pre, new_line)
 
         result.append(new_line)
         for old, new in found:
@@ -837,41 +953,67 @@ _CONTROL_KEYWORDS_RE = re.compile(
 )
 
 
+def _open_brackets(body: str, depths: List[int]) -> int:
+    """How many brackets are still open at the end of the line."""
+    count = 0
+    for ch, d in zip(body, depths):
+        if d == -1:
+            continue
+        if ch in "([{":
+            count += 1
+        elif ch in ")]}":
+            count = max(count - 1, 0)
+    return count
+
+
 def _fix_missing_colons(code: str) -> Tuple[str, List[Issue]]:
     """Detect if/elif/else/for/while/def/class/try/except/finally missing ':'."""
     issues = []
     lines = code.splitlines()
     result = []
     for lineno, line in enumerate(lines, 1):
-        stripped = line.rstrip()
-        lstr = stripped.lstrip()
-        m = _CONTROL_KEYWORDS_RE.match(lstr)
-        if m and stripped and not stripped.endswith(":"):
-            if not lstr.startswith("#"):
-                result.append(stripped + ":")
-                issues.append((lineno,
-                               f"'{m.group(1)}' statement គ្មាន ':' នៅចុង",
-                               "បន្ថែម ':' នៅចុងបន្ទាត់"))
-            else:
-                result.append(line)
+        body, comment = _split_comment(line)
+        body = body.rstrip()
+        m = _CONTROL_KEYWORDS_RE.match(body.lstrip())
+        depths = _depths(body)
+        # Already has its ':' (`if x: return`, `else: # note`), or the
+        # statement continues on the next line inside open brackets.
+        has_colon = any(ch == ":" and d == 0 for ch, d in zip(body, depths))
+        opened = _open_brackets(body, depths) > 0
+        if m and not has_colon and not opened:
+            result.append(body + ":" + comment)
+            issues.append((lineno,
+                           f"'{m.group(1)}' statement គ្មាន ':' នៅចុង",
+                           "បន្ថែម ':' នៅចុងបន្ទាត់"))
         else:
             result.append(line)
     return "\n".join(result), issues
 
 
 # ── R6: assignment (=) instead of comparison (==) inside if/while
+_SINGLE_EQ_RE = re.compile(r'(?<![=!<>:+\-*/%&|^@])=(?!=)')
+
+
 def _fix_logic_errors(code: str) -> Tuple[str, List[Issue]]:
     """Detect AND fix `=` where `==` was almost certainly intended."""
     issues = []
     lines = code.splitlines()
     result = []
     for lineno, line in enumerate(lines, 1):
-        stripped = line.lstrip()
-        is_condition = stripped.startswith("if ") or stripped.startswith("while ")
-        # " = " (spaced, single '=') never matches inside ==, !=, <=, >=,
-        # or +=/-=/etc, so this is safe to detect on the raw line.
-        if is_condition and " = " in line and "==" not in line and "!=" not in line:
-            new_line = line.replace(" = ", " == ")
+        body, comment = _split_comment(line)
+        is_condition = re.match(r'\s*(?:if|elif|while)\b', body) is not None
+        new_line = line
+        if is_condition:
+            depths = _depths(body)
+
+            def _repl(m: Match[str]) -> str:
+                """'=' becomes '==', except keyword arguments like f(x=5)."""
+                depth = depths[m.start()]
+                spaced = body[m.start() - 1:m.end() + 1] == " = "
+                return "==" if depth == 0 or (depth > 0 and spaced) else "="
+
+            new_line = _SINGLE_EQ_RE.sub(_repl, body) + comment
+        if new_line != line:
             result.append(new_line)
             issues.append((lineno,
                            "អាច assignment (=) ក្នុង condition — ប្រហែលជាចង់ប្រើ '=='",
@@ -1105,63 +1247,104 @@ def _eval(node: Optional[ast.AST], env: Dict[str, Any]) -> Any:
 
 
 # ── main pipeline
+def _syntax_error(code: str) -> Optional[SyntaxError]:
+    """The code's first syntax error, or None if Python can read it."""
+    try:
+        ast.parse(code)
+    except SyntaxError as exc:
+        return exc
+    except (ValueError, RecursionError, MemoryError):
+        return SyntaxError("invalid code")
+    return None
+
+
+def _hide_docstrings(code: str) -> Tuple[str, Dict[str, str]]:
+    """Swap the inner lines of multi-line triple-quoted strings for
+    placeholders, so no rule changes text that isn't code."""
+    saved: Dict[str, str] = {}
+    lines = code.splitlines()
+    marker: Optional[str] = None
+    start = 0
+    for i, line in enumerate(lines):
+        if marker is None:
+            marker, start = _fix_line(line, i + 1)[2], i
+        elif marker in line:
+            for j in range(start + 1, i):
+                key = f"\u2063DOC{j}\u2063"
+                saved[key] = lines[j]
+                lines[j] = key
+            tail = line[line.index(marker) + 3:]
+            marker, start = _fix_line(tail, i + 1)[2], i
+    return "\n".join(lines), saved
+
+
+def _has_multiline_brackets(code: str) -> bool:
+    """True if some line starts by closing a bracket opened earlier."""
+    return any(line.lstrip()[:1] in (")", "]", "}") for line in code.splitlines()
+               if line.strip())
+
+
+def _apply_syntax_fixes(code: str, close_brackets: bool) -> Tuple[str, List[Issue]]:
+    """The rules that only make sense on code Python can't read."""
+    rules = [_fix_print_statement, _fix_invalid_operators, _fix_else_if,
+             _fix_increment_decrement]
+    if close_brackets:
+        rules.append(_fix_quotes_parens)
+    rules += [_fix_missing_colons, _fix_logic_errors]
+    issues: List[Issue] = []
+    for rule in rules:
+        code, found = rule(code)
+        issues.extend(found)
+    return code, issues
+
+
 def _analyze(code: str) -> str:
-    """Run every Fix Code rule over the given code in sequence, then format the combined error/fix/output report."""
-    issues = []
+    """Run the Fix Code rules over the given code, then format the combined
+    error/fix/output report.
 
-    code, i0 = _fix_print_typos(code)
-    issues.extend(i0)
+    Code that Python can already read never goes through the syntax
+    rules, so correct code is not "fixed" into broken code."""
+    issues: List[Issue] = []
+    code, docstrings = _hide_docstrings(code)
 
-    code, i1 = _fix_print_case(code)
-    issues.extend(i1)
+    for rule in (_fix_print_typos, _fix_print_case, _fix_semicolons,
+                 _fix_keyword_typos, _fix_raw_input):
+        code, found = rule(code)
+        issues.extend(found)
 
-    code, i2 = _fix_semicolons(code)
-    issues.extend(i2)
+    if _syntax_error(code) is not None:
+        # First without closing quotes/brackets: a list or call written
+        # over several lines looks unclosed when read line by line.
+        fixed, found = _apply_syntax_fixes(code, close_brackets=False)
+        if _syntax_error(_fix_indentation_issues(fixed)[0]) is not None:
+            closed, closed_found = _apply_syntax_fixes(code, close_brackets=True)
+            # Keep those extra edits only if they help, or if every
+            # bracket really is closed on its own line.
+            if (_syntax_error(_fix_indentation_issues(closed)[0]) is None
+                    or not _has_multiline_brackets(code)):
+                fixed, found = closed, closed_found
+        code = fixed
+        issues.extend(found)
 
-    code, i7 = _fix_print_statement(code)
-    issues.extend(i7)
+    code, found = _fix_missing_fstring(code)
+    issues.extend(found)
+    issues.extend(_detect_mutable_defaults(code))
+    code, found = _fix_indentation_issues(code)
+    issues.extend(found)
 
-    code, i8 = _fix_invalid_operators(code)
-    issues.extend(i8)
+    for key, original in docstrings.items():
+        code = code.replace(key, original)
 
-    code, i9 = _fix_keyword_typos(code)
-    issues.extend(i9)
+    issues.extend(_detect_undefined_names(code))
+    issues.extend(_detect_off_by_one(code))
+    issues.extend(_detect_is_literal(code))
 
-    code, i10 = _fix_else_if(code)
-    issues.extend(i10)
-
-    code, i11 = _fix_raw_input(code)
-    issues.extend(i11)
-
-    code, i12 = _fix_increment_decrement(code)
-    issues.extend(i12)
-
-    code, i3 = _fix_quotes_parens(code)
-    issues.extend(i3)
-
-    code, i13 = _fix_missing_fstring(code)
-    issues.extend(i13)
-
-    i14 = _detect_mutable_defaults(code)
-    issues.extend(i14)
-
-    code, i4 = _fix_missing_colons(code)
-    issues.extend(i4)
-
-    code, i5 = _fix_logic_errors(code)
-    issues.extend(i5)
-
-    code, i6 = _fix_indentation_issues(code)
-    issues.extend(i6)
-
-    i15 = _detect_undefined_names(code)
-    issues.extend(i15)
-
-    i16 = _detect_off_by_one(code)
-    issues.extend(i16)
-
-    i17 = _detect_is_literal(code)
-    issues.extend(i17)
+    # Be honest when something is still wrong instead of saying "no problem".
+    error = _syntax_error(code)
+    if error is not None:
+        issues.append((error.lineno or 1,
+                       f"នៅមាន syntax error ដែល App កែស្វ័យប្រវត្តិមិនបាន ({error.msg})",
+                       "ពិនិត្យបន្ទាត់នេះ ឬបន្ទាត់ខាងលើវា ដោយខ្លួនឯង"))
 
     output_lines = _compute_output(code)
 
