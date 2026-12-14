@@ -17,7 +17,7 @@ from ui.icons import python_logo_pixmap
 ABOUT_ROWS = (
     ("Version", __version__),
     ("Author", "Mr. Siev E"),
-    ("License", "MIT"),
+    ("License", "Nexus AI License"),
 )
 
 
