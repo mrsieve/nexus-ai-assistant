@@ -20,6 +20,26 @@ Format based on [Keep a Changelog](https://keepachangelog.com/), and uses
 - 🏦 Bank Account System sample code
 - 📚 Library Management sample code
 
+### Changed
+- License shown in the README and the About dialog is now the Nexus AI
+  Python Assistant License, the same as the `LICENSE` file (was MIT)
+
+### Fixed
+- OOP quiz question 1: replaced the option `__new__` with `__len__`,
+  because `__new__` also runs automatically when an object is created
+- Changing the theme or font size during a quiz no longer clears the
+  chat; the quiz continues with its question still on screen
+- Fix Code recognizes scrambled forms of `print` (`pridgfhdlgkj(...)`),
+  no longer changes correct code (lists over several lines, one-line
+  `if`, comments, text in quotes), fixes `if x=5:`, and reports syntax
+  errors it can't fix
+- Fix Code output now follows the code the way Python does: only the
+  branch of an `if` that runs, every round of a loop, function calls,
+  and the value a variable has at that moment. Code that would crash
+  shows its error (e.g. `IndexError`), and endless loops are cut short
+- The app no longer fails to start when `progress.json` or
+  `quiz_history.json` is damaged: bad entries are skipped
+
 ## [1.4.0] - November 30, 2026
 
 ### Added
