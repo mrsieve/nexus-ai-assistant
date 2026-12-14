@@ -449,7 +449,7 @@ def test_normal_power_still_evaluated():
 ])
 def test_output_follows_source_order(code, expected):
     result = FixCodeEngine().get_response(code)
-    assert f"📤 Output:\n```\n{expected}\n```" in result
+    assert f"📤 Output:\n```output\n{expected}\n```" in result
 
 
 # ── Scrambled print, and correct code must stay unchanged ─────────────
