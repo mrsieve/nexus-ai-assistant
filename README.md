@@ -16,7 +16,7 @@
 ![VS Code](https://img.shields.io/badge/VS%20Code-007ACC?style=flat&logo=visualstudiocode&logoColor=white)
 ![Git](https://img.shields.io/badge/Git-F05032?style=flat&logo=git&logoColor=white)
 ![GitHub](https://img.shields.io/badge/GitHub-181717?style=flat&logo=github&logoColor=white)
-![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat)
+![License: Nexus AI](https://img.shields.io/badge/License-Nexus%20AI-yellow.svg?style=flat)
 
 ---
 
@@ -87,7 +87,7 @@
 |---|---|
 | 🔍 **Error ដែលរកឃើញ** | បញ្ជីកំហុសនីមួយៗ៖ លេខបន្ទាត់ (Line), មូលហេតុ និងវិធីកែ (⚙️) |
 | ✅ **Fixed Code** | កូដដែលកែរួច អាចចុច Copy យកទៅប្រើបានភ្លាម |
-| 📤 **Output** | លទ្ធផលដែល `print()` នឹងបង្ហាញ (`?` = គណនាមិនបាន) |
+| 📤 **Output** | លទ្ធផលដែល `print()` នឹងបង្ហាញ តាម `if`, loop និង function (`?` = គណនាមិនបាន ឧ. `input()`) ឬ error ដែល Python នឹងបង្ហាញ |
 
 ### ឧទាហរណ៍
 
@@ -163,7 +163,8 @@ Hi Dara
 ```
 nexus-ai-assistant/
 ├── FixCode/
-│   └── fix_code_engine.py    → រកកំហុស និងកែកូដ (regex + AST)
+│   ├── fix_code_engine.py    → រកកំហុស និងកែកូដ (regex + AST)
+│   └── output_simulator.py   → ប៉ាន់ស្មាន Output (មិន run កូដពិត)
 ├── LessonCodePython/
 │   ├── lesson_engine.py      → ផ្គូផ្គងមេរៀន, Quiz, Progress, Report
 │   ├── lessons.json          → ខ្លឹមសារមេរៀនទាំង 11
@@ -186,6 +187,7 @@ nexus-ai-assistant/
 ├── tests/
 │   ├── test_fix_code_engine.py
 │   ├── test_lesson_engine.py
+│   ├── test_output_simulator.py
 │   ├── test_report.py
 │   └── test_settings_manager.py
 ├── main.py                   → entry point
@@ -247,7 +249,13 @@ nexus-ai-assistant/
 
 ## 📄 License
 
-**MIT License :** អ្នកអាចប្រើ ចម្លង កែប្រែ និងចែកចាយកូដនេះដោយសេរី ឲ្យតែរក្សាទុកសេចក្តីជូនដំណឹង Copyright។ មើលព័ត៌មានលម្អិតក្នុងឯកសារ [LICENSE](LICENSE)។ ការផ្លាស់ប្តូរតាម version មើលនៅ [CHANGELOG.md](CHANGELOG.md)។
+**Nexus AI Python Assistant License**
+
+- ✅ ប្រើ ចម្លង និងកែប្រែដោយឥតគិតថ្លៃ សម្រាប់ការប្រើផ្ទាល់ខ្លួន ឬការសិក្សា (ត្រូវរក្សាទុកសេចក្តីជូនដំណឹង Copyright)
+- ✅ គ្រូ និងសាលារៀនអាចប្រើបង្រៀនក្នុងថ្នាក់ ប៉ុន្តែមិនអាចលក់ ឬគិតថ្លៃការប្រើប្រាស់បានទេ
+- ❌ មិនអាចចែកចាយបន្ត លក់ ឬប្រើក្នុងអាជីវកម្ម ដោយគ្មានការអនុញ្ញាតជាលាយលក្ខណ៍អក្សរពី Mr. Siev E
+
+មើលព័ត៌មានលម្អិតក្នុងឯកសារ [LICENSE](LICENSE)។ ការផ្លាស់ប្តូរតាម version មើលនៅ [CHANGELOG.md](CHANGELOG.md)។
 
 ---
 
