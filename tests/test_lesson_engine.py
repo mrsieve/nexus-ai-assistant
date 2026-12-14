@@ -923,3 +923,41 @@ def test_sidebar_final_projects_button_under_oop():
     from ui.sidebar import TOPICS, PROJECTS_KEY
     keys = [k for k, _ in TOPICS]
     assert keys[-2:] == ["oop", PROJECTS_KEY]
+
+
+# ── Damaged save files must never stop the app from starting ──────────
+@pytest.mark.parametrize("text", [
+    "[1]", "null", "5", "{", "", '{"completed": null}', '{"completed": 3}',
+    '{"completed": [["x"], {}, null]}',
+])
+def test_damaged_progress_file_starts_empty(tmp_path, text):
+    path = tmp_path / "p.json"
+    path.write_text(text, encoding="utf-8")
+    e = LessonEngine(progress_path=path, quiz_history_path=tmp_path / "q.json")
+    assert e.progress == set()
+    assert "0/11" in e.get_response("/progress")
+
+
+@pytest.mark.parametrize("text", [
+    "[]", "null", "{", '{"attempts": null}', '{"attempts": [5, null]}',
+    '{"attempts": [{"topic": "loop"}]}',
+    '{"attempts": [{"topic": ["loop"], "score": 1, "total": 3, "timestamp": "x"}]}',
+    '{"attempts": [{"topic": "loop", "score": "a", "total": 3, "timestamp": "x"}]}',
+    '{"attempts": [{"topic": "loop", "score": 1, "total": 3}]}',
+])
+def test_damaged_quiz_history_is_skipped(tmp_path, text):
+    path = tmp_path / "q.json"
+    path.write_text(text, encoding="utf-8")
+    e = LessonEngine(progress_path=tmp_path / "p.json", quiz_history_path=path)
+    assert e.quiz_history == []
+    assert "0/11" in e.get_response("/progress")
+    assert e.build_report_html()
+    assert e.export_report(str(tmp_path / "r.csv"))
+
+
+def test_good_quiz_records_survive_a_damaged_one(tmp_path):
+    path = tmp_path / "q.json"
+    path.write_text('{"attempts": [{"topic": "loop"}, {"topic": "loop", "score": 2, '
+                    '"total": 10, "timestamp": "2026-12-01 10:00:00"}]}', encoding="utf-8")
+    e = LessonEngine(progress_path=tmp_path / "p.json", quiz_history_path=path)
+    assert [a["score"] for a in e.quiz_history] == [2]
