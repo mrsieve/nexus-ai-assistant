@@ -235,7 +235,9 @@ class LessonEngine:
         try:
             if self.progress_path.exists():
                 data = json.loads(self.progress_path.read_text(encoding="utf-8"))
-                return set(data.get("completed", []))
+                completed = data.get("completed") if isinstance(data, dict) else None
+                if isinstance(completed, list):
+                    return {key for key in completed if isinstance(key, str)}
         except (OSError, ValueError):
             pass
         return set()
@@ -276,11 +278,23 @@ class LessonEngine:
                 data = json.loads(self.quiz_history_path.read_text(encoding="utf-8"))
                 # Keep only attempts for real lessons, so old or unknown
                 # entries (e.g. from a removed quiz) don't skew the stats.
-                return [a for a in data.get("attempts", [])
-                        if isinstance(a, dict) and a.get("topic") in TOPIC_ORDER]
+                # Damaged entries are skipped too: they used to crash
+                # /progress and the report.
+                attempts = data.get("attempts") if isinstance(data, dict) else None
+                if isinstance(attempts, list):
+                    return [a for a in attempts if self._is_valid_attempt(a)]
         except (OSError, ValueError):
             pass
         return []
+
+    @staticmethod
+    def _is_valid_attempt(attempt: Any) -> bool:
+        """True if a saved quiz record has everything the reports need."""
+        if not isinstance(attempt, dict) or attempt.get("topic") not in TOPIC_ORDER:
+            return False
+        score, total = attempt.get("score"), attempt.get("total")
+        return (type(score) is int and type(total) is int and 0 <= score <= total
+                and isinstance(attempt.get("timestamp"), str))
 
     def _save_quiz_history(self) -> None:
         """Persist quiz_history to disk (best-effort — never raises)."""
