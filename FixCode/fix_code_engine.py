@@ -7,7 +7,7 @@ Rules:
   R1. Normalize print case variants → print
   R2. Remove trailing semicolons
   R3. Fix unclosed quotes / parentheses
-  R4. Evaluate and show output of print() calls
+  R4. Predict the output of print() calls (see output_simulator.py)
   R8. Fix Python 2-style print statement: print "x" → print("x")
   R9. Fix invalid comparison operators: =< => <> → <= >= !=
   R10. Fix common keyword misspellings (exact match): retrun → return, etc.
@@ -25,8 +25,9 @@ Rules:
 import re
 import ast
 import builtins as _builtins_mod
-import operator
-from typing import List, Tuple, Set, Optional, Dict, Any, Callable, Match, Pattern
+from typing import List, Tuple, Set, Optional, Dict, Callable, Match, Pattern
+
+from FixCode.output_simulator import simulate_output
 
 START_TRIGGERS = ("/start", "/help", "help", "menu")
 
@@ -1073,179 +1074,6 @@ def _fix_indentation_issues(code: str) -> Tuple[str, List[Issue]]:
     return "\n".join(result), issues
 
 
-def _compute_output(code: str) -> List[str]:
-    """R4: best-effort evaluation of print() calls in the code, to show a predicted output."""
-    output: List[str] = []
-    try:
-        tree = ast.parse(code)
-    except SyntaxError:
-        return []
-    env: Dict[str, Any] = {}
-    _collect_vars(tree, env)
-    # ast.walk() goes level by level (breadth-first), which put every
-    # top-level print() before the ones nested in if/for/def blocks.
-    # Sorting by position keeps the prints in the order they're written.
-    exprs = sorted((n for n in ast.walk(tree) if isinstance(n, ast.Expr)),
-                   key=lambda n: (n.lineno, n.col_offset))
-    for node in exprs:
-        call = node.value
-        if not (isinstance(call, ast.Call) and _is_print(call)):
-            continue
-        sep = " "
-        for kw in call.keywords:
-            if kw.arg == "sep":
-                v = _eval(kw.value, env)
-                if v is not None:
-                    sep = str(v)
-        parts = [str(_eval(a, env) if _eval(a, env) is not None else "?")
-                 for a in call.args]
-        output.append(sep.join(parts))
-    return output
-
-
-def _is_print(call: ast.Call) -> bool:
-    """Return True if this ast.Call node is a call to the builtin print()."""
-    return isinstance(call.func, ast.Name) and call.func.id == "print"
-
-
-def _collect_vars(tree: ast.AST, env: Dict[str, Any]) -> None:
-    """Walk the AST and populate env with simple, staticly-evaluable variable assignments, for use by _compute_output."""
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Assign):
-            for t in node.targets:
-                if isinstance(t, ast.Name):
-                    v = _eval(node.value, env)
-                    if v is not None:
-                        env[t.id] = v
-        elif isinstance(node, ast.AugAssign):
-            if isinstance(node.target, ast.Name):
-                name = node.target.id
-                rval = _eval(node.value, env)
-                if name in env and rval is not None:
-                    try:
-                        # Same safe operators as _eval (no huge ** or *).
-                        fn = _OPS.get(type(node.op))
-                        if fn:
-                            result = fn(env[name], rval)
-                            if result is None or _too_big(result):
-                                env.pop(name, None)
-                            else:
-                                env[name] = result
-                    except Exception:
-                        pass
-
-
-# Limits for the static evaluator, so pasted code like 10**10**10 or
-# "a" * 10**9 can't freeze the app or eat all the memory.
-_MAX_POW_EXPONENT = 1000
-_MAX_INT_BITS = 12_000   # about 3600 digits, under Python's 4300-digit str() limit
-_MAX_SEQ_LEN = 100_000
-
-
-def _too_big(value: Any) -> bool:
-    """True if a computed value is too large to keep evaluating safely."""
-    if isinstance(value, int) and not isinstance(value, bool):
-        return value.bit_length() > _MAX_INT_BITS
-    if isinstance(value, (str, list, tuple, bytes)):
-        return len(value) > _MAX_SEQ_LEN
-    return False
-
-
-def _safe_pow(a: Any, b: Any) -> Any:
-    """operator.pow with a cap on the exponent and the base size."""
-    if isinstance(b, (int, float)) and abs(b) > _MAX_POW_EXPONENT:
-        return None
-    if _too_big(a):
-        return None
-    return operator.pow(a, b)
-
-
-def _safe_mul(a: Any, b: Any) -> Any:
-    """operator.mul that refuses to build huge strings/lists."""
-    for seq, n in ((a, b), (b, a)):
-        if isinstance(seq, (str, list, tuple, bytes)) and isinstance(n, int):
-            if len(seq) * max(n, 0) > _MAX_SEQ_LEN:
-                return None
-    return operator.mul(a, b)
-
-
-_OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: _safe_mul,
-        ast.Div: operator.truediv, ast.FloorDiv: operator.floordiv,
-        ast.Mod: operator.mod, ast.Pow: _safe_pow}
-_CMP_OPS = {
-    ast.Eq: operator.eq,
-    ast.NotEq: operator.ne,
-    ast.Lt: operator.lt,
-    ast.LtE: operator.le,
-    ast.Gt: operator.gt,
-    ast.GtE: operator.ge,
-    ast.Is: operator.is_,
-    ast.IsNot: operator.is_not,
-    ast.In: lambda a, b: a in b,
-    ast.NotIn: lambda a, b: a not in b,
-}
-_UNARY: Dict[type, Callable[[Any], Any]] = {
-    ast.UAdd: operator.pos, ast.USub: operator.neg, ast.Not: operator.not_
-}
-
-
-def _eval(node: Optional[ast.AST], env: Dict[str, Any]) -> Any:
-    """Best-effort static evaluation of a single AST expression node using the values already collected in env."""
-    try:
-        if isinstance(node, ast.Constant):
-            return node.value
-        if isinstance(node, ast.Name):
-            return env.get(node.id)
-        if isinstance(node, ast.BinOp):
-            l, r = _eval(node.left, env), _eval(node.right, env)
-            if l is None or r is None:
-                return None
-            if _too_big(l) or _too_big(r):
-                return None
-            fn = _OPS.get(type(node.op))
-            result = fn(l, r) if fn else None
-            return None if _too_big(result) else result
-        if isinstance(node, ast.BoolOp):
-            values = [_eval(v, env) for v in node.values]
-            if any(v is None for v in values):
-                return None
-            if isinstance(node.op, ast.And):
-                return all(values)
-            if isinstance(node.op, ast.Or):
-                return any(values)
-            return None
-        if isinstance(node, ast.UnaryOp):
-            v = _eval(node.operand, env)
-            ufn = _UNARY.get(type(node.op))
-            return ufn(v) if ufn and v is not None else None
-        if isinstance(node, ast.Compare):
-            left = _eval(node.left, env)
-            if left is None:
-                return None
-            current = left
-            for op, comparator in zip(node.ops, node.comparators):
-                right = _eval(comparator, env)
-                if right is None:
-                    return None
-                fn = _CMP_OPS.get(type(op))
-                if not fn or not fn(current, right):
-                    return False
-                current = right
-            return True
-        if isinstance(node, ast.JoinedStr):
-            parts = []
-            for v in node.values:
-                if isinstance(v, ast.Constant):
-                    parts.append(str(v.value))
-                elif isinstance(v, ast.FormattedValue):
-                    inner = _eval(v.value, env)
-                    parts.append(str(inner) if inner is not None else "?")
-            return "".join(parts)
-    except Exception:
-        pass
-    return None
-
-
 # ── main pipeline
 def _syntax_error(code: str) -> Optional[SyntaxError]:
     """The code's first syntax error, or None if Python can read it."""
@@ -1346,7 +1174,7 @@ def _analyze(code: str) -> str:
                        f"នៅមាន syntax error ដែល App កែស្វ័យប្រវត្តិមិនបាន ({error.msg})",
                        "ពិនិត្យបន្ទាត់នេះ ឬបន្ទាត់ខាងលើវា ដោយខ្លួនឯង"))
 
-    output_lines = _compute_output(code)
+    output_lines = simulate_output(code)
 
     parts = []
     if not issues:
@@ -1361,7 +1189,9 @@ def _analyze(code: str) -> str:
     parts.append(f"\n✅ Fixed Code:\n```python\n{code}\n```")
 
     out_text = "\n".join(output_lines) if output_lines else "No output"
-    parts.append(f"\n📤 Output:\n```\n{out_text}\n```")
+    if not out_text.strip():
+        out_text = "(បន្ទាត់ទទេ)"       # print() alone: an empty line
+    parts.append(f"\n📤 Output:\n```output\n{out_text}\n```")
 
     return "\n".join(parts)
 
