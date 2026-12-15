@@ -18,6 +18,25 @@ from LessonCodePython.theme import C, F
 from ui.avatars import AvatarLabel, TypingDots
 
 
+# Khmer is written without spaces, and Qt only breaks lines at spaces, so
+# one long phrase made the whole chat wider than the window and its right
+# side was cut off.
+_KHMER_RUN_RE = re.compile(r"[\u1780-\u17D3\u17D7\u17DD]+")
+_KHMER_BREAK_RE = re.compile(
+    r"(?<=[\u1780-\u17DD])(?<!\u17D2)(?=[\u1780-\u17B3])")
+_LONG_KHMER = 12    # letters (with their vowels/subscripts) in one phrase
+
+
+def _allow_khmer_wrap(text: str) -> str:
+    """Mark places where a very long Khmer phrase may wrap, using
+    invisible zero-width spaces between whole letters. Shorter phrases
+    are left alone, so normal text looks the same."""
+    def mark(m) -> str:
+        marked, count = _KHMER_BREAK_RE.subn("\u200b", m.group(0))
+        return marked if count >= _LONG_KHMER else m.group(0)
+    return _KHMER_RUN_RE.sub(mark, text)
+
+
 class PythonSyntaxHighlighter(QSyntaxHighlighter):
     """Lightweight single-pass Python syntax highlighter for CodeBlock.
 
@@ -80,6 +99,7 @@ class CodeBlock(QTextEdit):
     """
     H_LINE_EXTRA = 4    # leading between lines
     V_PAD = 32   # top+bottom padding inside the box
+    MAX_H = 4000  # taller than any sample project; longer code scrolls
 
     def __init__(self, code: str, parent=None, highlight: bool = True):
         """Set up this widget's state and build its child widgets."""
@@ -91,8 +111,9 @@ class CodeBlock(QTextEdit):
         self.setFont(self._font)
 
         self.setLineWrapMode(QTextEdit.NoWrap)          # keep original lines
-        self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        # Bars show only when the code doesn't fit, so none of it is hidden.
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.document().setDocumentMargin(4)
 
@@ -106,9 +127,16 @@ class CodeBlock(QTextEdit):
         # near-black value in light theme (that would make the text
         # invisible against this block's fixed dark background).
         self.setStyleSheet(
-            "background:#0d0d14; color:#e8e8f0; "
+            "QTextEdit { background:#0d0d14; color:#e8e8f0; "
             "border:1px solid #252535; border-radius:8px; "
-            f"padding:8px 14px; font-size:{F['code']}pt;"
+            f"padding:8px 14px; font-size:{F['code']}pt; }}"
+            "QScrollBar:horizontal { background:transparent; height:8px; border:none; }"
+            "QScrollBar:vertical { background:transparent; width:8px; border:none; }"
+            "QScrollBar::handle { background:#4a4a66; border-radius:4px; }"
+            "QScrollBar::handle:horizontal { min-width:30px; }"
+            "QScrollBar::handle:vertical { min-height:30px; }"
+            "QScrollBar::add-line, QScrollBar::sub-line { width:0; height:0; }"
+            "QScrollBar::add-page, QScrollBar::sub-page { background:transparent; }"
         )
 
         self._target_h = self._calc_height(code)
@@ -136,6 +164,16 @@ class CodeBlock(QTextEdit):
             max(self.width() - self._copy_btn.width() - margin, margin), margin
         )
 
+    def wheelEvent(self, event):
+        """Let the chat scroll when the mouse is over a code block that
+        shows all its lines; it used to swallow the wheel."""
+        sideways = (abs(event.angleDelta().x()) > abs(event.angleDelta().y())
+                    or event.modifiers() & Qt.ShiftModifier)
+        if self.verticalScrollBar().maximum() == 0 and not sideways:
+            event.ignore()
+        else:
+            super().wheelEvent(event)
+
     def resizeEvent(self, event):
         """ResizeEvent."""
         super().resizeEvent(event)
@@ -154,7 +192,7 @@ class CodeBlock(QTextEdit):
         lines = code.split("\n")
         n = max(len(lines), 1)
         h = line_h * n + self.V_PAD
-        return max(min(h, 640), 40)
+        return max(min(h, self.MAX_H), 40)
 
     def sizeHint(self) -> QSize:
         """SizeHint."""
@@ -245,7 +283,7 @@ class MessageBubble(QWidget):
 
     def _make_label(self, part: str) -> QLabel:
         """Build one plain-text message bubble label."""
-        lbl = QLabel(part)
+        lbl = QLabel(_allow_khmer_wrap(part))
         # User text is always shown exactly as typed: with Qt's default
         # AutoText, typing "<b>hi</b>" or "<h1>" would render as HTML.
         # AI messages keep AutoText, since the welcome text uses <br>.
