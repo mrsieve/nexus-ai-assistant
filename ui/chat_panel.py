@@ -82,6 +82,12 @@ class ChatPanel(QWidget):
 
         self._scroll.setWidget(self._container)
 
+        # Running for a moment after each new message (see _bottom).
+        self._follow_timer = QTimer(self)
+        self._follow_timer.setSingleShot(True)
+        self._follow_timer.setInterval(300)
+        self._scroll.verticalScrollBar().rangeChanged.connect(self._on_height_changed)
+
         # Input bar
         self._bar = InputBar()
         self._bar.submitted.connect(self._on_send)
@@ -221,10 +227,6 @@ class ChatPanel(QWidget):
             else:
                 self._add_ai_bubble(recolor_html(text))
 
-        # The new bubbles only get their real height once Qt has laid them
-        # out, so scroll to the last message a moment later.
-        QTimer.singleShot(50, self._bottom)
-
     def is_busy(self) -> bool:
         """True while a reply is still being computed in the background."""
         # Cleared only by _on_thread_done(), i.e. after the QThread has
@@ -304,6 +306,28 @@ class ChatPanel(QWidget):
             self._typing_bubble = None
 
     def _bottom(self):
-        """Bottom."""
+        """Scroll to the newest message, once Qt has laid it out.
+
+        A new bubble has no real height yet at this point, so scrolling
+        right away always stopped one message too early. Instead, follow
+        the chat's height until it has settled."""
+        self._follow_timer.start()
+        QTimer.singleShot(0, self._scroll_to_newest)
+
+    def _on_height_changed(self):
+        """The chat got taller or shorter: keep the newest message in view
+        if it was only just added, but leave the user's position alone
+        otherwise (e.g. when the window is resized)."""
+        if self._follow_timer.isActive():
+            QTimer.singleShot(0, self._scroll_to_newest)
+
+    def _scroll_to_newest(self):
+        """Show the end of the chat, but never scroll past the start of
+        the newest message: a long lesson is read from its first line."""
         bar = self._scroll.verticalScrollBar()
-        bar.setValue(bar.maximum())
+        target = bar.maximum()
+        if self._msg_lay.count() > 1:   # the last item is the stretch
+            newest = self._msg_lay.itemAt(self._msg_lay.count() - 2).widget()
+            if newest is not None:
+                target = min(target, newest.y() - 8)
+        bar.setValue(target)
