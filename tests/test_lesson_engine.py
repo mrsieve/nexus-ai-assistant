@@ -961,3 +961,31 @@ def test_good_quiz_records_survive_a_damaged_one(tmp_path):
                     '"total": 10, "timestamp": "2026-12-01 10:00:00"}]}', encoding="utf-8")
     e = LessonEngine(progress_path=tmp_path / "p.json", quiz_history_path=path)
     assert [a["score"] for a in e.quiz_history] == [2]
+
+
+# ── Final Projects that save to a file must be able to read it again ──
+@pytest.mark.parametrize("key, typed", [
+    ("contact", "2\nDara, Jr\n012\n2\nDara\n0,1\n2\nDara\n012\n4\nDara\n9,9\n6\n"),
+    ("grade", "2\nDara, Jr\n2\nDara\n90\n4\n"),
+    ("library", "2\nA, B\nC\n2\nBook\nX\n3\n1\nDara, Jr\n6\n"),
+])
+def test_sample_projects_restart_after_a_comma_is_typed(tmp_path, key, typed):
+    import os
+    import subprocess
+    import sys
+    code = LessonEngine().lessons["/solutions"][key]["code"]
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
+    for keys in (typed, "1\n" + typed.strip().split("\n")[-1] + "\n"):   # then start again
+        run = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, input=keys,
+                             capture_output=True, text=True, encoding="utf-8",
+                             env=env, timeout=20)
+        assert run.returncode == 0, run.stderr
+    assert "Dara" in run.stdout or "Book" in run.stdout
+
+
+def test_version_matches_latest_release_in_changelog():
+    import re
+    from pathlib import Path
+    from LessonCodePython.version import __version__
+    text = (Path(__file__).resolve().parent.parent / "CHANGELOG.md").read_text(encoding="utf-8")
+    assert re.search(r"^## \[(\d+\.\d+\.\d+)\]", text, re.MULTILINE).group(1) == __version__
