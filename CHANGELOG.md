@@ -39,6 +39,15 @@ Format based on [Keep a Changelog](https://keepachangelog.com/), and uses
   shows its error (e.g. `IndexError`), and endless loops are cut short
 - The app no longer fails to start when `progress.json` or
   `quiz_history.json` is damaged: bad entries are skipped
+- The chat scrolls to the newest message (it stopped one message too
+  early); a long reply is shown from its first line
+- Code blocks show all their lines, and get a scroll bar when a line is
+  too wide (long code and errors were cut off without any sign)
+- Long Khmer phrases wrap instead of pushing messages past the right
+  edge of the window
+- Contact Book, Student Grade Manager and Library Management sample code
+  no longer accept "," in names, which made them crash on the next start
+- About and the PDF report show version 1.4.0 (was still 1.3.0)
 
 ## [1.4.0] - November 30, 2026
 
