@@ -5,12 +5,12 @@ R4: predicts what the code's print() calls will show.
 
 The user's code is never run with exec()/eval(). This module walks the
 syntax tree and carries out only a small, safe part of Python itself:
-variables, if/elif/else, for/while, functions, lists, dicts, strings and
-a fixed list of builtins and methods. No files, no input, no imports
+variables, if/elif/else, for/while, functions, classes, lists, dicts,
+strings and a fixed list of builtins and methods. No files, no input, no imports
 (except a few math functions).
 
 Three things can happen besides a normal result:
-  - A value the app can't know (input(), files, classes, random ...)
+  - A value the app can't know (input(), files, random ...)
     becomes UNKNOWN and prints as "?". If a condition or a loop depends
     on one, NOTE_UNKNOWN is shown instead of guessing a branch.
   - Code that would really crash ends with the error Python would show.
@@ -91,9 +91,68 @@ class _Function:
                  defaults: List[Any], kw_defaults: List[Any]) -> None:
         self.name, self.node, self.env = name, node, env
         self.defaults, self.kw_defaults = defaults, kw_defaults
+        self.owner: Any = None              # the class it was written in
 
     def __repr__(self) -> str:
         return "?"
+
+
+class _Method:
+    """obj.method: a function together with the object it was taken from."""
+    def __init__(self, fn: _Function, owner: Any) -> None:
+        self.fn, self.owner = fn, owner
+
+    def __repr__(self) -> str:
+        return "?"
+
+
+class _Decorated:
+    """A @staticmethod, @classmethod or @property inside a class."""
+    def __init__(self, kind: str, fn: _Function, setter: Any = None) -> None:
+        self.kind, self.fn, self.setter = kind, fn, setter
+
+
+class _Super:
+    """super(): looks names up in the classes after `after`."""
+    def __init__(self, after: Any, owner: Any) -> None:
+        self.after, self.owner = after, owner
+
+
+class _Instance:
+    """Base of every simulated class.
+
+    A class in the user's code becomes a real, empty Python class with the
+    same name and parents, so isinstance(), printing and error messages
+    behave as usual. Its contents are kept apart in `nexus_vars` and are
+    only ever carried out by the simulator."""
+    nexus_vars: Dict[str, Any] = {}
+
+    def __repr__(self) -> str:
+        return f"<__main__.{type(self).__name__} object at 0x0>"
+
+
+def _is_class(value: Any) -> bool:
+    """True for a class written in the user's code."""
+    return isinstance(value, type) and "nexus_vars" in vars(value) and value is not _Instance
+
+
+def _is_object(value: Any) -> bool:
+    """True for an object made from a class in the user's code."""
+    return _is_class(type(value))
+
+
+def _mangle_private_names(tree: ast.AST) -> None:
+    """Rename __name to _Class__name inside classes, like Python does."""
+    classes = [n for n in ast.walk(tree) if isinstance(n, ast.ClassDef)]
+    for cls in reversed(classes):               # inner classes first
+        prefix = "_" + cls.name.lstrip("_")
+        for part in cls.body:
+            for node in ast.walk(part):
+                for field in ("attr", "id", "name"):
+                    name = getattr(node, field, None)
+                    if (isinstance(name, str) and name.startswith("__")
+                            and not name.endswith("__")):
+                        setattr(node, field, prefix + name)
 
 
 class _Env:
@@ -103,6 +162,8 @@ class _Env:
         self.parent = parent
         self.globals: Set[str] = set()      # names declared `global`
         self.locals: Set[str] = set()       # names a function assigns
+        self.method: Any = None             # (class, object) inside a method
+        self.is_class = False
 
     def root(self) -> "_Env":
         env = self
@@ -123,7 +184,8 @@ _ERRORS = {name: getattr(builtins, name) for name in (
     "FileNotFoundError", "OSError", "NotImplementedError", "StopIteration")}
 def _type(value: Any) -> Any:
     """type(value) for ordinary values; UNKNOWN for this module's own ones."""
-    if value is None or type(value) in (*_TYPES.values(), range):
+    if (value is None or type(value) in (*_TYPES.values(), range)
+            or _is_object(value) or isinstance(value, Exception)):
         return type(value)
     return UNKNOWN
 
@@ -133,7 +195,8 @@ _FUNCTIONS: Dict[str, Callable[..., Any]] = {
     "len": len, "sum": sum, "min": min, "max": max, "abs": abs, "round": round,
     "sorted": sorted, "any": any, "all": all, "chr": chr, "ord": ord,
     "bin": bin, "hex": hex, "oct": oct, "divmod": divmod, "range": range,
-    "isinstance": isinstance, "repr": repr,
+    "isinstance": isinstance, "issubclass": issubclass, "repr": repr,
+    "iter": iter, "next": next,
     "enumerate": lambda *a, **k: _Lazy(enumerate(*a, **k)),
     "zip": lambda *a: _Lazy(zip(*a)),
     "map": lambda f, *a: _Lazy(map(f, *a)),
@@ -159,6 +222,17 @@ _SAFE_WITH_UNKNOWN = {"append", "insert", "add", "clear", "copy", "reverse",
                       "keys", "values", "items", "setdefault"}
 _CHANGES_VALUE = {"append", "insert", "extend", "remove", "pop", "clear", "sort",
                   "reverse", "update", "setdefault", "add", "discard"}
+
+
+# Methods Python itself calls: print(obj), len(obj), obj == other, a + b ...
+_SPECIAL = set("__str__ __repr__ __len__ __bool__ __hash__ __contains__ "
+               "__getitem__ __setitem__ __delitem__ __iter__ __next__ "
+               "__eq__ __ne__ __lt__ __le__ __gt__ __ge__ __add__ __radd__ "
+               "__iadd__ __sub__ __mul__ __rmul__ __truediv__ __floordiv__ "
+               "__mod__ __pow__ __neg__ __call__".split())
+# These change how a class itself works; such classes are not followed.
+_TOO_SPECIAL = {"__new__", "__getattr__", "__getattribute__", "__setattr__",
+                "__slots__", "__init_subclass__", "__class_getitem__", "__get__", "__set__"}
 
 
 def _safe_pow(a: Any, b: Any) -> Any:
@@ -224,14 +298,25 @@ class _Simulator:
         self.steps = 0
         self.depth = 0
         self.line = 1
-        # Prints inside classes can't be followed, so calls to unknown
-        # things may print something; say so instead of hiding it.
-        self.hidden_print = any(
-            isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "print"
-            for c in ast.walk(tree) if isinstance(c, ast.ClassDef) for n in ast.walk(c))
+        _mangle_private_names(tree)
+        # Set when a class or function that prints can't be followed: calls
+        # to unknown things may then print, so say so instead of hiding it.
+        self.hidden_print = False
+        # Names whose call may print because a class behind them does.
+        self.printing_names: Set[str] = set()
+        for cls in ast.walk(tree):
+            if isinstance(cls, ast.ClassDef) and self.has_print(cls):
+                self.printing_names.add(cls.name)
+                self.printing_names.update(
+                    n.name for n in cls.body if isinstance(n, ast.FunctionDef))
         self.star_import = any(
             isinstance(n, ast.ImportFrom) and any(a.name == "*" for a in n.names)
             for n in ast.walk(tree))
+
+    @staticmethod
+    def has_print(node: Any) -> bool:
+        return any(isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+                   and n.func.id == "print" for n in ast.walk(node))
 
     def run(self) -> List[str]:
         """The predicted output, one item per line."""
@@ -319,7 +404,8 @@ class _Simulator:
                 leaves = True
             elif isinstance(node, ast.Call):
                 name = node.func.id if isinstance(node.func, ast.Name) else ""
-                if name == "print" or isinstance(self.find(name, env), _Function):
+                called = getattr(node.func, "attr", name)
+                if called in self.printing_names or name == "print" or isinstance(self.find(name, env), _Function):
                     prints = True
                 elif self.hidden_print and name not in _FUNCTIONS and name not in _TYPES:
                     prints = True
@@ -337,7 +423,7 @@ class _Simulator:
             # A user function may have changed any global variable.
             root = env.root()
             for name, value in root.vars.items():
-                if not isinstance(value, _Function):
+                if not isinstance(value, _Function) and not _is_class(value):
                     root.vars[name] = UNKNOWN
 
     def find(self, name: str, env: Optional[_Env]) -> Any:
@@ -352,6 +438,10 @@ class _Simulator:
         while isinstance(node, (ast.Subscript, ast.Attribute)):
             node = node.value
         if isinstance(node, ast.Name):
+            value = self.find(node.id, env)
+            if _is_object(value):           # other variables may hold it too
+                for name in vars(value):
+                    vars(value)[name] = UNKNOWN
             env.target(node.id).vars[node.id] = UNKNOWN
 
     def do_Pass(self, node: Any, env: _Env) -> None:
@@ -416,7 +506,25 @@ class _Simulator:
                 return
             self.native(operator.setitem, box, key, value)
             self.known(box)
-        # obj.attr = value: classes are not followed, so nothing to store.
+        elif isinstance(target, ast.Attribute):
+            self.set_attribute(self.eval(target.value, env), target.attr, value)
+
+    def set_attribute(self, owner: Any, name: str, value: Any) -> None:
+        if name.startswith("__") and name.endswith("__"):
+            raise _Stop(NOTE_UNKNOWN)
+        if _is_class(owner):
+            owner.nexus_vars[name] = value
+        elif _is_object(owner):
+            found = self.lookup(type(owner), name)
+            if isinstance(found, _Decorated) and found.kind == "property":
+                if found.setter is None:
+                    raise _UserError(AttributeError(
+                        f"property '{name}' of '{type(owner).__name__}' object has no setter"))
+                self.call_function(found.setter, [owner, value], {})
+            else:
+                vars(owner)[name] = value
+        elif type(owner) in (*_TYPES.values(), type(None)):
+            self.native(setattr, owner, name, value)        # the real error
 
     def unpack_star(self, elts: List[Any], value: Any) -> List[Any]:
         if value is UNKNOWN:
@@ -502,14 +610,78 @@ class _Simulator:
             raise _Stop(NOTE_UNKNOWN)
 
     def do_FunctionDef(self, node: Any, env: _Env) -> None:
-        env.target(node.name).vars[node.name] = (
-            UNKNOWN if node.decorator_list or any(
-                isinstance(n, (ast.Yield, ast.YieldFrom, ast.Nonlocal))
-                for n in _walk_scope(node.body))
-            else self.function(node.name, node, env))
+        value: Any = UNKNOWN
+        if not any(isinstance(n, (ast.Yield, ast.YieldFrom, ast.Nonlocal))
+                   for n in _walk_scope(node.body)):
+            value = self.function(node.name, node, env)
+        if node.decorator_list and value is not UNKNOWN:
+            value = self.decorate(node, value, env)
+        if value is UNKNOWN and self.has_print(node):
+            self.hidden_print = True
+        env.target(node.name).vars[node.name] = value
+
+    def decorate(self, node: Any, fn: _Function, env: _Env) -> Any:
+        """@staticmethod, @classmethod, @property and @name.setter."""
+        mark = node.decorator_list[0]
+        if env.is_class and len(node.decorator_list) == 1:
+            if isinstance(mark, ast.Name) and mark.id in ("staticmethod", "classmethod",
+                                                          "property"):
+                return _Decorated(mark.id, fn)
+            if (isinstance(mark, ast.Attribute) and mark.attr == "setter"
+                    and isinstance(mark.value, ast.Name)):
+                old = env.vars.get(mark.value.id)
+                if isinstance(old, _Decorated) and old.kind == "property":
+                    return _Decorated("property", old.fn, fn)
+        return UNKNOWN
 
     def do_ClassDef(self, node: Any, env: _Env) -> None:
-        env.target(node.name).vars[node.name] = UNKNOWN
+        value = self.make_class(node, env)
+        if value is UNKNOWN and self.has_print(node):
+            self.hidden_print = True
+        env.target(node.name).vars[node.name] = value
+
+    def make_class(self, node: Any, env: _Env) -> Any:
+        """Build the class, or UNKNOWN if it uses something not supported."""
+        if node.keywords or node.decorator_list:
+            return UNKNOWN
+        bases = []
+        for base in node.bases:
+            if isinstance(base, ast.Name) and base.id == "object":
+                continue
+            value = self.eval(base, env)
+            if not (_is_class(value)
+                    or isinstance(value, type) and issubclass(value, Exception)):
+                return UNKNOWN
+            bases.append(value)
+        scope = _Env(env)
+        scope.is_class = True
+        self.block(node.body, scope)
+        if _TOO_SPECIAL & scope.vars.keys():
+            return UNKNOWN
+        members: Dict[str, Any] = {"nexus_vars": scope.vars, "__module__": "__main__"}
+        for name, value in scope.vars.items():
+            if name in _SPECIAL:
+                if isinstance(value, _Function):
+                    members[name] = self.special_method(name, value)
+                elif value is None:
+                    members[name] = None
+        cls = self.native(type, node.name, tuple(bases) or (_Instance,), members)
+        for value in scope.vars.values():
+            for fn in ((value.fn, value.setter) if isinstance(value, _Decorated) else (value,)):
+                if isinstance(fn, _Function) and fn.owner is None:
+                    fn.owner = cls
+        return cls
+
+    def special_method(self, name: str, fn: _Function) -> Callable[..., Any]:
+        """A real method that lets Python call the user's __str__ etc."""
+        def method(*args: Any) -> Any:
+            result = self.call_function(fn, list(args), {})
+            if result is UNKNOWN:
+                if name in ("__str__", "__repr__"):
+                    return "?"
+                raise _Stop(NOTE_UNKNOWN)
+            return result
+        return method
 
     def do_Import(self, node: Any, env: _Env) -> None:
         for alias in node.names:
@@ -532,7 +704,9 @@ class _Simulator:
 
     def do_Raise(self, node: Any, env: _Env) -> None:
         error = self.eval(node.exc, env) if node.exc else UNKNOWN
-        if isinstance(error, type) and issubclass(error, Exception):
+        if _is_class(error):
+            error = self.create(error, [], {})
+        elif isinstance(error, type) and issubclass(error, Exception):
             error = error()
         if not isinstance(error, Exception):
             raise _Stop(NOTE_UNKNOWN)
@@ -583,7 +757,8 @@ class _Simulator:
 
     def do_With(self, node: Any, env: _Env) -> None:
         for item in node.items:
-            self.eval(item.context_expr, env)
+            if _is_object(self.eval(item.context_expr, env)):
+                raise _Stop(NOTE_UNKNOWN)       # user-written __enter__
             if item.optional_vars is not None:
                 self.forget_targets(item.optional_vars, env)
         self.block(node.body, env)
@@ -627,7 +802,8 @@ class _Simulator:
     def show(self, value: Any) -> str:
         """str(value), after checking it isn't enormous."""
         self.has_unknown(value)
-        return self.native(str, value)
+        # The address of an object is different on every run.
+        return re.sub(r" at 0x[0-9a-fA-F]+>", " at 0x...>", self.native(str, value))
 
     def print(self, args: List[Any], options: Dict[str, Any]) -> None:
         sep, end = options.get("sep", " "), options.get("end", "\n")
@@ -646,7 +822,7 @@ class _Simulator:
     def truth(self, value: Any) -> Any:
         if value is UNKNOWN:
             return UNKNOWN
-        return True if isinstance(value, _Function) else bool(value)
+        return self.native(bool, value)
 
     def items(self, value: Any):
         """Loop over a value one item at a time, with the user's errors."""
@@ -675,6 +851,8 @@ class _Simulator:
             if name in scope.vars:
                 return scope.vars[name]
             scope = scope.parent
+        if name == "__name__":
+            return "__main__"               # so `if __name__ == "__main__":` runs
         for table in (_TYPES, _ERRORS, _FUNCTIONS):
             if name in table:
                 return table[name]
@@ -804,15 +982,74 @@ class _Simulator:
         return UNKNOWN if UNKNOWN in parts else slice(*parts)
 
     def get_Attribute(self, node: Any, env: _Env) -> Any:
-        """Only plain values here; methods are handled in get_Call."""
-        value = self.eval(node.value, env)
+        return self.attribute(self.eval(node.value, env), node.attr)
+
+    @staticmethod
+    def lookup(cls: type, name: str, after: Any = None) -> Any:
+        """Find a name in a class or its parents; None if it isn't there."""
+        parents = list(cls.__mro__)
+        if after is not None:
+            parents = parents[parents.index(after) + 1:]
+        for parent in parents:
+            if _is_class(parent) and name in parent.nexus_vars:
+                return parent.nexus_vars[name]
+        return None
+
+    def attribute(self, value: Any, name: str) -> Any:
+        """value.name (methods of str, list... are handled in get_Call)."""
         if value is math:
-            return _MATH.get(node.attr, UNKNOWN)
-        if isinstance(value, type) and node.attr == "__name__":
+            return _MATH.get(name, UNKNOWN)
+        if isinstance(value, type) and name == "__name__":
             return value.__name__
-        if type(value) in (str, list, tuple, dict, set, int, float) and not hasattr(value, node.attr):
-            self.native(getattr, value, node.attr)          # the real error
+        if name == "__class__":
+            return _type(value)
+        if isinstance(value, _Super):
+            found = self.lookup(type(value.owner), name, value.after)
+            if found is None and name != "__init__":
+                if hasattr(object, name) or isinstance(value.owner, Exception):
+                    return UNKNOWN
+                raise _UserError(AttributeError(f"'super' object has no attribute '{name}'"))
+            return self.bind_member(found, value.owner, name)
+        if _is_object(value):
+            found = self.lookup(type(value), name)
+            is_property = isinstance(found, _Decorated) and found.kind == "property"
+            if name in vars(value) and not is_property:
+                return vars(value)[name]
+            if found is not None or name == "__init__":
+                return self.bind_member(found, value, name)
+            if name == "__dict__":
+                return dict(vars(value))
+        elif _is_class(value):
+            found = self.lookup(value, name)
+            if isinstance(found, _Decorated):
+                if found.kind == "classmethod":
+                    return _Method(found.fn, value)
+                return found.fn if found.kind == "staticmethod" else UNKNOWN
+            if found is not None:
+                return found
+        if isinstance(value, Exception) and name == "args":
+            return value.args
+        if (_is_object(value) or _is_class(value) or value is None
+                or type(value) in _TYPES.values()) and not hasattr(value, name):
+            self.native(getattr, value, name)               # the real error
         return UNKNOWN
+
+    def bind_member(self, found: Any, owner: Any, name: str) -> Any:
+        """Something found in a class, seen through an object of it."""
+        if isinstance(found, _Function):
+            return _Method(found, owner)
+        if isinstance(found, _Decorated):
+            if found.kind == "staticmethod":
+                return found.fn
+            if found.kind == "classmethod":
+                return _Method(found.fn, type(owner))
+            return self.call_function(found.fn, [owner], {})
+        if found is None and name == "__init__":
+            # No __init__ in the user's code: the one every class starts with.
+            if isinstance(owner, Exception):
+                return lambda *args: Exception.__init__(owner, *args)
+            return lambda: None
+        return found
 
     def comprehension(self, node: Any, env: _Env, add: Callable[[_Env], None]) -> bool:
         """Run a comprehension's loops; False if something is unknown."""
@@ -861,7 +1098,9 @@ class _Simulator:
 
     # ── calls ───────────────────────────────────────────────────────
     def function(self, name: str, node: Any, env: _Env) -> _Function:
-        return _Function(name, node, env,
+        # A function written in a class doesn't see the class's variables.
+        home = env.parent if env.is_class and env.parent is not None else env
+        return _Function(name, node, home,
                          [self.eval(d, env) for d in node.args.defaults],
                          [self.eval(d, env) if d else None for d in node.args.kw_defaults])
 
@@ -876,10 +1115,15 @@ class _Simulator:
             method = node.func.attr
             if owner is UNKNOWN or type(owner) not in _METHODS:
                 owner, fn = None, (UNKNOWN if owner is UNKNOWN
-                                   else self.eval(node.func, env))
+                                   else self.attribute(owner, method))
         elif isinstance(node.func, ast.Name) and node.func.id == "print" \
                 and self.find("print", env) is None:
             fn = "print"
+        elif isinstance(node.func, ast.Name) and node.func.id == "super" and not node.args:
+            scope: Optional[_Env] = env
+            while scope is not None and scope.method is None:
+                scope = scope.parent
+            return UNKNOWN if scope is None else _Super(*scope.method)
         else:
             fn = self.eval(node.func, env)
 
@@ -903,13 +1147,34 @@ class _Simulator:
             result = UNKNOWN
         elif isinstance(fn, _Function):
             result = self.call_function(fn, args, kwargs)
+        elif isinstance(fn, _Method):
+            result = self.call_function(fn.fn, [fn.owner, *args], kwargs)
+        elif _is_class(fn):
+            result = self.create(fn, args, kwargs)
+        elif _is_object(fn) and isinstance(self.lookup(type(fn), "__call__"), _Function):
+            result = self.call_function(self.lookup(type(fn), "__call__"), [fn, *args], kwargs)
         else:
             result = self.call_builtin(fn, args, kwargs)
         self.line = line
         return result
 
+    def create(self, cls: Any, args: List[Any], kwargs: Dict[str, Any]) -> Any:
+        """Cls(...): make the object, then run its __init__."""
+        is_error = issubclass(cls, Exception)
+        obj = cls.__new__(cls, *args) if is_error else cls.__new__(cls)
+        init = self.lookup(cls, "__init__")
+        if isinstance(init, _Function):
+            self.call_function(init, [obj, *args], kwargs)
+        elif init is not None:
+            return UNKNOWN
+        elif (args or kwargs) and not is_error:
+            raise _UserError(TypeError(f"{cls.__name__}() takes no arguments"))
+        return obj
+
     def python_function(self, value: Any) -> Any:
         """Let sorted(), map()... call a function written by the user."""
+        if isinstance(value, _Method):
+            return lambda *a: self.call_function(value.fn, [value.owner, *a], {})
         if isinstance(value, _Function):
             return lambda *a: self.call_function(value, list(a), {})
         return value
@@ -927,6 +1192,9 @@ class _Simulator:
                 return UNKNOWN
             if isinstance(arg, range) and fn is not range:
                 self.tick(min(len(arg), _MAX_STEPS + 1))
+        if fn is _FUNCTIONS["map"] and args and _is_class(args[0]):
+            cls = args[0]
+            args = [lambda *a: self.create(cls, list(a), {}), *args[1:]]
         args = [self.python_function(a) for a in args]
         kwargs = {k: self.python_function(v) for k, v in kwargs.items()}
         result = self.native(fn, *args, **kwargs)
@@ -965,6 +1233,8 @@ class _Simulator:
         if self.depth >= _MAX_DEPTH:
             raise _Stop(NOTE_LIMIT)
         env = _Env(fn.env)
+        if fn.owner is not None and args:
+            env.method = (fn.owner, args[0])
         self.bind(fn, args, kwargs, env)
         if isinstance(fn.node, ast.Lambda):
             return self.eval(fn.node.body, env)
@@ -987,6 +1257,7 @@ class _Simulator:
     def bind(self, fn: _Function, args: List[Any], kwargs: Dict[str, Any], env: _Env) -> None:
         """Match arguments to parameters, with Python's own error texts."""
         spec = fn.node.args
+        title = f"{fn.owner.__name__}.{fn.name}" if fn.owner is not None else fn.name
         names = [a.arg for a in getattr(spec, "posonlyargs", []) + spec.args]
         kw_names = [a.arg for a in spec.kwonlyargs]
         values = dict(zip(names, args))
@@ -997,7 +1268,7 @@ class _Simulator:
                 takes = f"from {low} to {len(names)}" if fn.defaults else str(len(names))
                 plural = "" if takes == "1" else "s"
                 raise _UserError(TypeError(
-                    f"{fn.name}() takes {takes} positional argument{plural} "
+                    f"{title}() takes {takes} positional argument{plural} "
                     f"but {len(args)} {was} given"))
         if spec.vararg is not None:
             values[spec.vararg.arg] = tuple(args[len(names):])
@@ -1006,13 +1277,13 @@ class _Simulator:
             if key in names or key in kw_names:
                 if key in values:
                     raise _UserError(TypeError(
-                        f"{fn.name}() got multiple values for argument '{key}'"))
+                        f"{title}() got multiple values for argument '{key}'"))
                 values[key] = value
             elif spec.kwarg is not None:
                 extra[key] = value
             else:
                 raise _UserError(TypeError(
-                    f"{fn.name}() got an unexpected keyword argument '{key}'"))
+                    f"{title}() got an unexpected keyword argument '{key}'"))
         if spec.kwarg is not None:
             values[spec.kwarg.arg] = extra
         for name, default in zip(names[len(names) - len(fn.defaults):], fn.defaults):
@@ -1025,7 +1296,7 @@ class _Simulator:
             if missing:
                 plural = "s" if len(missing) > 1 else ""
                 raise _UserError(TypeError(
-                    f"{fn.name}() missing {len(missing)} required {label} "
+                    f"{title}() missing {len(missing)} required {label} "
                     f"argument{plural}: {_join_names(missing)}"))
         env.vars.update(values)
 
