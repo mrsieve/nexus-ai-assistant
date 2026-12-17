@@ -1,9 +1,8 @@
 """
 ui/icons.py — Python logo icon loader.
 
-Anthropic's copyright policy means Claude cannot reproduce the official
-Python Software Foundation logo artwork (it's trademarked/copyrighted).
-So this module works in two layers:
+The official Python logo is a trademark of the Python Software
+Foundation, so this module works in two layers:
 
   1. If a real logo file exists at assets/python_logo.png (or .svg),
      it is loaded and used as-is — this is the recommended path if you
