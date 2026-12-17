@@ -279,9 +279,9 @@ def _fix_semicolons(code: str) -> Tuple[str, List[Issue]]:
     lines = code.splitlines()
     result = []
     for lineno, line in enumerate(lines, 1):
-        s = line.rstrip()
+        s, comment = _split_comment(line.rstrip())
         if _SEMI_RE.search(s):
-            result.append(_SEMI_RE.sub("", s))
+            result.append(_SEMI_RE.sub("", s) + comment)
             issues.append((lineno,
                            "';' នៅចុងបន្ទាត់ : Python មិនប្រើ ';' ដើម្បីបញ្ចប់ statement",
                            "លុប ';' ចេញ"))
@@ -621,8 +621,15 @@ def _fix_missing_fstring(code: str) -> Tuple[str, List[Issue]]:
     issues = []
     lines = code.splitlines()
     result = []
+    # Templates filled in later: text = "Hi {name}" ... text.format(name=x)
+    templates = set(re.findall(r'\b(\w+)\s*\.\s*format(?:_map)?\s*\(', code))
     for lineno, line in enumerate(lines, 1):
         if line.lstrip().startswith("#"):
+            result.append(line)
+            continue
+
+        assigned = re.match(r'\s*(?:\w+\.)*(\w+)\s*(?::[^=]+)?=(?!=)', line)
+        if assigned and assigned.group(1) in templates:
             result.append(line)
             continue
 
@@ -681,8 +688,8 @@ def _fix_raw_input(code: str) -> Tuple[str, List[Issue]]:
     lines = code.splitlines()
     result = []
     for lineno, line in enumerate(lines, 1):
-        if _RAW_INPUT_RE.search(line) and not line.lstrip().startswith("#"):
-            new_line = _RAW_INPUT_RE.sub("input(", line)
+        new_line = _sub_code(_RAW_INPUT_RE, lambda m: "input(", line)
+        if new_line != line:
             result.append(new_line)
             issues.append((lineno,
                            "'raw_input()' ជា Python 2 : Python 3 ប្រើ 'input()'",
@@ -887,7 +894,8 @@ def _detect_undefined_names(code: str) -> List[Issue]:
 
 # ── R18: off-by-one loop risk (detect only)
 _RANGE_LEN_PLUS1_RE = re.compile(r'\brange\s*\(\s*len\([^()]*\)\s*\+\s*1\s*\)')
-_LE_LEN_RE = re.compile(r'[A-Za-z_][A-Za-z0-9_]*\s*<=\s*len\(')
+# (`1 <= n <= len(x)` is fine: it checks a number counted from 1)
+_LE_LEN_RE = re.compile(r'(?<!1 <= )(?<!1<=)\b[A-Za-z_][A-Za-z0-9_]*\s*<=\s*len\(')
 
 
 def _detect_off_by_one(code: str) -> List[Issue]:
@@ -1058,14 +1066,17 @@ def _fix_indentation_issues(code: str) -> Tuple[str, List[Issue]]:
                        "Mixed tabs and spaces detected : បានប្តូរ tab ទាំងអស់ទៅ 4 spaces",
                        "tab  →  4 spaces (ស្វ័យប្រវត្តិ)"))
 
+    if _syntax_error("\n".join(result)) is None:
+        return "\n".join(result), issues    # valid code: deep lines are aligned on purpose
+
     indent_levels = []
-    for line in result:
+    for lineno, line in enumerate(result, 1):
         if not line.strip():
             continue
         leading = line[:len(line) - len(line.lstrip(' '))]
-        indent_levels.append(len(leading))
+        indent_levels.append((lineno, len(leading)))
     prev = 0
-    for idx, lvl in enumerate(indent_levels, 1):
+    for idx, lvl in indent_levels:
         if lvl - prev > 12:
             issues.append((idx,
                            "Indentation jump too large : ប្រហែលមាន indentation មិនត្រឹមត្រូវ",
