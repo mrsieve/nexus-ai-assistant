@@ -472,6 +472,9 @@ def test_scrambled_print_is_fixed(code, expected):
 
 @pytest.mark.parametrize("code", [
     "price(5)",
+    "x = 1  # not needed;",
+    'print("raw_input()")',
+    'text = "Hi {name}"\nprint(text.format(name="Dara"))',
     "printReport()",
     "obj.prnt(1)",
     "def prin(x):\n    return x\nprin(2)",
@@ -497,6 +500,12 @@ def test_all_sample_code_is_not_changed():
     samples += [v["code"] for v in lessons["/solutions"].values()]
     for code in samples:
         assert _fixed(code) == code.strip()
+        assert "មិនឃើញបញ្ហា" in FixCodeEngine().get_response(code)
+
+
+def test_aligned_lines_in_correct_code_are_not_reported():
+    code = "total = sum([1,\n                     2])\nprint(total)"
+    assert "មិនឃើញបញ្ហា" in FixCodeEngine().get_response(code)
 
 
 @pytest.mark.parametrize("code, expected", [
