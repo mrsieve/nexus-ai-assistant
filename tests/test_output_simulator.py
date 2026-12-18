@@ -36,6 +36,19 @@ def _real_output(code: str) -> list:
     "d = {'a': 1}\nd['b'] = 2\nfor k, v in d.items():\n    print(k, v)",
     "try:\n    int('x')\nexcept ValueError as e:\n    print('bad', e)\nfinally:\n    print('end')",
     "a = [1, 2, 3, 4]\nfor x in a:\n    a.remove(x)\nprint(a)",
+    "class Animal:\n    count = 0\n    def __init__(self, name):\n        self.name = name\n"
+    "        Animal.count += 1\n    def speak(self):\n        return f'{self.name} speaks'\n"
+    "class Dog(Animal):\n    def speak(self):\n        return super().speak() + ': Woof'\n"
+    "    def __str__(self):\n        return f'Dog({self.name})'\n"
+    "d = Dog('Rex')\nprint(d, d.speak(), isinstance(d, Animal), Animal.count, [type(d).__name__])",
+    "class Acc:\n    def __init__(self):\n        self.__b = 0\n    @property\n    def b(self):\n"
+    "        return self.__b\n    def add(self, n):\n        if n <= 0:\n"
+    "            raise ValueError('bad')\n        self.__b += n\n        return self\n"
+    "    def __eq__(self, o):\n        return self.b == o.b\n    def __len__(self):\n        return self.b\n"
+    "a = Acc().add(5)\nprint(a.b, len(a), a == Acc())\ntry:\n    a.add(0)\n"
+    "except ValueError as e:\n    print('no', e)",
+    "class E(Exception):\n    def __init__(self, code):\n        super().__init__(f'code {code}')\n"
+    "        self.code = code\ntry:\n    raise E(3)\nexcept E as e:\n    print(e, e.code)",
     "print('Hi %s' % 'a', '{} {n}'.format(1, n=2), type(5), sep='-')",
 ])
 def test_matches_real_python(code):
@@ -47,6 +60,10 @@ def test_matches_real_python(code):
     ("print(10 / 0)", "ZeroDivisionError: division by zero"),
     ("print(missing)", "NameError: name 'missing' is not defined"),
     ("nums = [1]\nnums.add(2)", "AttributeError"),
+    ("class A:\n    def __init__(self):\n        self.__x = 1\nprint(A().__x)",
+     "AttributeError: 'A' object has no attribute '__x'"),
+    ("class A:\n    def hi():\n        pass\nA().hi()",
+     "TypeError: A.hi() takes 0 positional arguments but 1 was given"),
     ("def add(a, b):\n    return a + b\nadd(1)", "missing 1 required positional argument: 'b'"),
 ])
 def test_shows_the_error_python_would_show(code, error):
@@ -75,6 +92,13 @@ def test_endless_code_stops_quickly(code):
     start = time.time()
     assert simulate_output(code)[-1] == NOTE_LIMIT
     assert time.time() - start < 5
+
+
+def test_object_changed_by_unknown_value_shows_question_mark():
+    code = ("class A:\n    def __init__(self):\n        self.b = 0\n    def add(self, x):\n"
+            "        if x > 0:\n            self.b += x\n"
+            "a = A()\nsame = a\na.add(int(input()))\nprint(same.b)")
+    assert simulate_output(code) == ["?"]
 
 
 def test_code_is_never_really_run(tmp_path):
