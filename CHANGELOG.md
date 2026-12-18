@@ -37,6 +37,12 @@ Format based on [Keep a Changelog](https://keepachangelog.com/), and uses
   branch of an `if` that runs, every round of a loop, function calls,
   and the value a variable has at that moment. Code that would crash
   shows its error (e.g. `IndexError`), and endless loops are cut short
+- Fix Code output also follows classes: objects, inheritance, `super()`,
+  `__str__` and other special methods, `@property`, and own exceptions
+- Fix Code no longer warns about correct code such as
+  `1 <= number <= len(items)` or lines aligned under a bracket
+- Fix Code no longer adds `f` to a text that is filled in later with
+  `.format()`
 - The app no longer fails to start when `progress.json` or
   `quiz_history.json` is damaged: bad entries are skipped
 - The chat scrolls to the newest message (it stopped one message too
