@@ -91,7 +91,7 @@
 |---|---|
 | 🔍 **Error ដែលរកឃើញ** | បញ្ជីកំហុសនីមួយៗ៖ លេខបន្ទាត់ (Line), មូលហេតុ និងវិធីកែ (⚙️) |
 | ✅ **Fixed Code** | កូដដែលកែរួច អាចចុច Copy យកទៅប្រើបានភ្លាម |
-| 📤 **Output** | លទ្ធផលដែល `print()` នឹងបង្ហាញ តាម `if`, loop និង function (`?` = គណនាមិនបាន ឧ. `input()`) ឬ error ដែល Python នឹងបង្ហាញ |
+| 📤 **Output** | លទ្ធផលដែល `print()` នឹងបង្ហាញ តាម `if`, loop, function និង class (`?` = គណនាមិនបាន ឧ. `input()`) ឬ error ដែល Python នឹងបង្ហាញ |
 
 ### ឧទាហរណ៍
 
@@ -109,9 +109,9 @@ App ឆ្លើយតប៖
 🔍 Error ដែលរកឃើញ (5):
   1. Line 3: 'Print' ខុស case → ត្រូវជា 'print'
   2. Line 3: ';' នៅចុងបន្ទាត់ : Python មិនប្រើ ';'
-  3. Line 3: String មាន {...} ប៉ុន្តែភ្លេច 'f' prefix
-  4. Line 2: 'if' statement គ្មាន ':' នៅចុង
-  5. Line 2: ប្រើ '=' ក្នុង condition : ប្រហែលជាចង់ប្រើ '=='
+  3. Line 2: 'if' statement គ្មាន ':' នៅចុង
+  4. Line 2: ប្រើ '=' ក្នុង condition : ប្រហែលជាចង់ប្រើ '=='
+  5. Line 3: String មាន {...} ប៉ុន្តែភ្លេច 'f' prefix
 
 ✅ Fixed Code:
 name = "Dara"
