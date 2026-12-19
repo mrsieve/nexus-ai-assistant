@@ -49,6 +49,22 @@ TOPIC_KEYWORDS = [
       "អនុគមន៍", "func"), "function"),
 ]
 
+# Tried only when nothing above matches, so these never take a message
+# away from the topic it already goes to ("loop through a string" = Loop).
+EXTRA_KEYWORDS = [
+    (("វចនានុក្រម", "ទិន្នន័យ"), "data_structures"),
+    (("ឯកសារ",), "file_handling"),
+    (("ថ្នាក់", "វត្ថុ", "មរតក"), "oop"),
+    (("print", "មូលដ្ឋាន"), "basic"),
+    (("string", "str", "int", "integer", "float", "number", "input",
+      "true", "false", "អថេរ", "អក្សរ"), "variables"),
+    (("+=", "==", "ប្រមាណវិធី", "គណនា", "សញ្ញា"), "operators"),
+    (("else",), "conditional"),
+    (("range", "រង្វិលជុំ", "រង្វិល"), "loop"),
+    (("len", "sort", "pop", "insert", "remove"), "array"),
+    (("import", "module", "random"), "function"),
+]
+
 # Keywords that are word *stems*: they may be followed by any letters
 # ("inherit" -> "inheritance", "bool" -> "boolean"). Every other English
 # keyword must match as a whole word (an optional s/es/ed/ing ending is
@@ -85,6 +101,13 @@ TOPIC_PATTERNS: List[Tuple[Pattern[str], str]] = [
     (re.compile("|".join(_keyword_pattern(kw) for kw in keywords)), topic)
     for keywords, topic in TOPIC_KEYWORDS
 ]
+EXTRA_PATTERNS: List[Tuple[Pattern[str], str]] = [
+    (re.compile("|".join(_keyword_pattern(kw) for kw in keywords)), topic)
+    for keywords, topic in EXTRA_KEYWORDS
+]
+
+# A lesson by its number: "5", "lesson 5", "/lesson 5", "មេរៀនទី ៥".
+LESSON_NUMBER_PATTERN = re.compile(r"(?:/?lesson\s*|មេរៀន\s*(?:ទី\s*)?)?(\d{1,2})$")
 
 START_TRIGGERS = ("/start", "/help", "help", "menu", "start", "មុខងារ")
 # Final Projects: a list of project ideas to build alone. Not a lesson:
@@ -225,6 +248,7 @@ class LessonEngine:
             if quiz_path.exists() else {}
         )
         self._quiz_state: Optional[Dict[str, Any]] = None  # {"topic","index","score","total"}
+        self._quiz_list_shown = False  # the last reply was the quiz list
         self.progress_path = progress_path
         self.progress: Set[str] = self._load_progress()
         self.quiz_history_path = quiz_history_path
@@ -630,6 +654,11 @@ class LessonEngine:
         # not a new lesson lookup.
         quiz_arg = self._quiz_command_arg(text)
 
+        # Right after the quiz list, a bare number picks a quiz from it.
+        if self._quiz_list_shown and text.isdecimal():
+            quiz_arg = text
+        self._quiz_list_shown = False
+
         if self._quiz_state is not None:
             if lower in QUIZ_STOP_TRIGGERS:
                 state = self._quiz_state
@@ -662,6 +691,13 @@ class LessonEngine:
         if solution is not None:
             return self._show_solution(solution.group(1) or "")
 
+        # A number from the lesson list.
+        number = LESSON_NUMBER_PATTERN.match(lower)
+        if number is not None and 1 <= int(number.group(1)) <= len(TOPIC_ORDER):
+            key = TOPIC_ORDER[int(number.group(1)) - 1]
+            self._mark_completed(key)
+            return self._render(self.lessons[key])
+
         # Exact name match: the key ("data_structures"), the key with
         # spaces ("data structures") or the displayed title ("Basic Python").
         key = self._resolve_name(text, self.lessons)
@@ -683,9 +719,15 @@ class LessonEngine:
 
     def _match_topic(self, lower: str) -> Optional[str]:
         """Return the best-matching lesson topic for the text, or None."""
+        return (self._longest_match(lower, TOPIC_PATTERNS)
+                or self._longest_match(lower, EXTRA_PATTERNS))
+
+    def _longest_match(self, lower: str,
+                       patterns: List[Tuple[Pattern[str], str]]) -> Optional[str]:
+        """The topic with the longest matching keyword, or None."""
         best_topic: Optional[str] = None
         best_len = 0
-        for pattern, topic in TOPIC_PATTERNS:
+        for pattern, topic in patterns:
             if topic not in self.lessons:
                 continue
             longest = max((len(m.group(0)) for m in pattern.finditer(lower)),
@@ -772,11 +814,13 @@ class LessonEngine:
         """"/quiz <lesson>" starts that lesson's quiz. Plain "/quiz" or
         "/quiz list" shows the numbered list of lesson quizzes."""
         if not arg or _normalize_name(arg) in QUIZ_LIST_WORDS:
+            self._quiz_list_shown = True
             return (f"📝 Quiz តាមមេរៀន: វាយ /quiz និងលេខ ឬឈ្មោះមេរៀន\n\n"
                     f"{self._quiz_menu()}\n\n"
                     f"ឧទាហរណ៍: /quiz 5 ឬ /quiz loop")
         topic = self._resolve_quiz_topic(arg)
         if topic is None:
+            self._quiz_list_shown = True
             return (f"❌ គ្មាន Quiz សម្រាប់ '{arg[:40]}' ទេ។ "
                     f"សូមជ្រើសរើសពីបញ្ជីនេះ:\n\n{self._quiz_menu()}\n\n"
                     f"ឧទាហរណ៍: /quiz 5 ឬ /quiz loop")
@@ -784,6 +828,10 @@ class LessonEngine:
                             "index": 0, "score": 0,
                             "total": len(self.quizzes[topic])}
         return self._present_question()
+
+    def is_quiz_active(self) -> bool:
+        """True while a quiz is waiting for an answer."""
+        return self._quiz_state is not None
 
     def cancel_quiz(self) -> Optional[Dict[str, Any]]:
         """End the quiz in progress without saving it (used by Clear
@@ -863,5 +911,5 @@ class LessonEngine:
         return (
             f'🤔 ខ្ញុំមិនយល់អំពីអ្វីដែលអ្នកសរសេរ: "{user_input[:60]}"\n\n'
             f"💡 Topics ({len(topics)}):\n\n{listing}\n\n"
-            f"👉 វាយ /start ដើម្បីមើល menu ពេញ"
+            f"👉 វាយលេខ (ឧ. 5) ដើម្បីបើកមេរៀន ឬ /start ដើម្បីមើល menu ពេញ"
         )
