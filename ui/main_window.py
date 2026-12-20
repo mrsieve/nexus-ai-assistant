@@ -163,8 +163,22 @@ class MainWindow(QMainWindow):
         self._stack.setCurrentIndex(0 if mode == "lesson" else 1)
 
     def _on_topic(self, key: str):
-        """On topic."""
+        """Open a sidebar topic, asking first if a quiz is in progress
+        (its next message would otherwise be read as an answer)."""
         self._stack.setCurrentIndex(0)
+        if self._lesson_panel.is_busy():
+            return
+        if self._lesson_engine.is_quiz_active():
+            reply = QMessageBox.question(
+                self, "Quiz",
+                "អ្នកកំពុងធ្វើ Quiz។ តើចង់បញ្ឈប់ Quiz ហើយបើកមេរៀននេះទេ?\n"
+                "(ពិន្ទុ Quiz នេះនឹងមិនត្រូវរក្សាទុកទេ)",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            )
+            if reply != QMessageBox.Yes:
+                self._lesson_panel.focus_input()
+                return
+            self._lesson_engine.cancel_quiz()
         self._lesson_panel.inject_text(
             TOPIC_QUESTIONS.get(key, f"Explain {key} in Python")
         )
