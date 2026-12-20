@@ -989,3 +989,38 @@ def test_version_matches_latest_release_in_changelog():
     from LessonCodePython.version import __version__
     text = (Path(__file__).resolve().parent.parent / "CHANGELOG.md").read_text(encoding="utf-8")
     assert re.search(r"^## \[(\d+\.\d+\.\d+)\]", text, re.MULTILINE).group(1) == __version__
+
+
+# ── Lessons by number, and extra keywords ─────────────────────────────
+def _new_engine(tmp_path):
+    return LessonEngine(progress_path=tmp_path / "p.json", quiz_history_path=tmp_path / "q.json")
+
+
+@pytest.mark.parametrize("text, topic", [
+    ("1", "basic"), ("5", "loop"), ("11", "oop"), ("៥", "loop"),
+    ("lesson 5", "loop"), ("/lesson 5", "loop"), ("មេរៀនទី ៥", "loop"), ("មេរៀន 5", "loop"),
+    ("string", "variables"), ("how to use input", "variables"), ("អថេរ", "variables"),
+    ("import", "function"), ("print", "basic"), ("រង្វិលជុំ", "loop"), ("ថ្នាក់", "oop"),
+    ("loop through a string", "loop"), ("print a list", "array"),   # unchanged
+])
+def test_number_and_extra_keywords_open_the_lesson(tmp_path, text, topic):
+    e = _new_engine(tmp_path)
+    e.get_response(text)
+    assert e.progress == {topic}
+
+
+@pytest.mark.parametrize("text", ["0", "12", "99", "hello", "5 apples"])
+def test_other_numbers_and_words_open_nothing(tmp_path, text):
+    e = _new_engine(tmp_path)
+    e.get_response(text)
+    assert e.progress == set()
+
+
+def test_number_after_quiz_list_starts_that_quiz(tmp_path):
+    e = _new_engine(tmp_path)
+    e.get_response("/quiz")
+    assert "Quiz: 🔁 Loop" in e.get_response("5")
+    assert e.is_quiz_active() and e.progress == set()
+    e.get_response("/stop")
+    e.get_response("5")
+    assert not e.is_quiz_active() and e.progress == {"loop"}
