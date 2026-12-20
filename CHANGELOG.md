@@ -19,6 +19,13 @@ Format based on [Keep a Changelog](https://keepachangelog.com/), and uses
 - 🎓 Student Grade Manager sample code
 - 🏦 Bank Account System sample code
 - 📚 Library Management sample code
+- Open a lesson by its number: `5`, `lesson 5` or `មេរៀនទី ៥`; right
+  after the quiz list, a number starts that quiz
+- More words find a lesson (`string`, `input`, `import`, `print` ...),
+  including Khmer ones such as `រង្វិលជុំ` and `អថេរ`
+- `input()` is explained in Variables, and `import` in Function
+- Clicking a topic in the sidebar during a quiz asks whether to stop the
+  quiz, instead of being read as a wrong answer
 
 ### Changed
 - License shown in the README and the About dialog is now the Nexus AI
