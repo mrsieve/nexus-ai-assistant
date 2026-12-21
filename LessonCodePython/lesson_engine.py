@@ -5,6 +5,7 @@ Order matters: more-specific keywords first to avoid wrong matches.
 import json
 import csv
 import html
+import random
 import re
 from datetime import datetime
 from pathlib import Path
@@ -824,10 +825,16 @@ class LessonEngine:
             return (f"❌ គ្មាន Quiz សម្រាប់ '{arg[:40]}' ទេ។ "
                     f"សូមជ្រើសរើសពីបញ្ជីនេះ:\n\n{self._quiz_menu()}\n\n"
                     f"ឧទាហរណ៍: /quiz 5 ឬ /quiz loop")
-        self._quiz_state = {"topic": topic, "questions": list(self.quizzes[topic]),
+        self._quiz_state = {"topic": topic, "questions": self._shuffled(self.quizzes[topic]),
                             "index": 0, "score": 0,
                             "total": len(self.quizzes[topic])}
         return self._present_question()
+
+    @staticmethod
+    def _shuffled(questions: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """The questions in a new order every time, so a retaken quiz
+        isn't answered from memory. The original list is not changed."""
+        return random.sample(questions, len(questions))
 
     def is_quiz_active(self) -> bool:
         """True while a quiz is waiting for an answer."""
