@@ -1055,3 +1055,27 @@ def test_shuffled_quiz_is_still_scored_correctly(tmp_path):
     e = _new_engine(tmp_path)
     e.get_response("/quiz oop")
     assert "10/10" in _answer_all(e, correct=True)
+
+
+# ── End of a quiz: review of the wrong answers ────────────────────────
+def test_quiz_end_lists_only_the_wrong_answers(tmp_path):
+    e = _new_engine(tmp_path)
+    e.get_response("/quiz loop")
+    for i, q in enumerate(e.quizzes["loop"]):
+        pick = q["answer"] if i != 2 else (q["answer"] + 1) % 4     # only Q3 wrong
+        result = e.get_response("ABCD"[pick])
+    q = e.quizzes["loop"][2]
+    review = result.split("📌")[1]
+    assert "9/10" in result and "(1)" in review
+    assert f"3. {q['question']}" in review
+    assert f"អ្នកឆ្លើយ: {q['options'][(q['answer'] + 1) % 4]}" in review
+    assert f"ត្រូវជា: {q['options'][q['answer']]}" in review
+    assert review.count("❌") == 1
+    assert "/quiz 5" in review
+
+
+def test_perfect_quiz_has_no_review(tmp_path):
+    e = _new_engine(tmp_path)
+    e.get_response("/quiz loop")
+    result = _answer_all(e, correct=True)
+    assert "📌" not in result and "ត្រូវទាំងអស់" in result
