@@ -19,6 +19,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/), and uses
 - 🎓 Student Grade Manager sample code
 - 🏦 Bank Account System sample code
 - 📚 Library Management sample code
+- Quiz questions come in a new order every time
 - Open a lesson by its number: `5`, `lesson 5` or `មេរៀនទី ៥`; right
   after the quiz list, a number starts that quiz
 - More words find a lesson (`string`, `input`, `import`, `print` ...),
