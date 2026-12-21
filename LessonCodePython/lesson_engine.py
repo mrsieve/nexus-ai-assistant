@@ -826,7 +826,7 @@ class LessonEngine:
                     f"សូមជ្រើសរើសពីបញ្ជីនេះ:\n\n{self._quiz_menu()}\n\n"
                     f"ឧទាហរណ៍: /quiz 5 ឬ /quiz loop")
         self._quiz_state = {"topic": topic, "questions": self._shuffled(self.quizzes[topic]),
-                            "index": 0, "score": 0,
+                            "index": 0, "score": 0, "wrong": [],
                             "total": len(self.quizzes[topic])}
         return self._present_question()
 
@@ -846,7 +846,7 @@ class LessonEngine:
         or None if no quiz was running."""
         state = self._quiz_state
         self._quiz_state = None
-        return dict(state) if state is not None else None
+        return {**state, "wrong": list(state["wrong"])} if state is not None else None
 
     def restore_quiz(self, state: Optional[Dict[str, Any]]) -> None:
         """Bring back a quiz ended by cancel_quiz() (Undo Clear Chat)."""
@@ -885,6 +885,7 @@ class LessonEngine:
             state["score"] += 1
             feedback = "✅ ត្រឹមត្រូវ!"
         else:
+            state["wrong"].append((state["index"] + 1, q, chosen))
             correct_letter = chr(65 + q["answer"])
             feedback = (f"❌ មិនត្រឹមត្រូវ។ ចម្លើយត្រឹមត្រូវ: "
                         f"{correct_letter}. {q['options'][q['answer']]}")
@@ -897,9 +898,29 @@ class LessonEngine:
             self._quiz_state = None
             return (f"{feedback}\n{explain}\n\n"
                     f"🎉 Quiz {topic_label(state['topic'])} បញ្ចប់! "
-                    f"ពិន្ទុ: {score}/{total}")
+                    f"ពិន្ទុ: {score}/{total}{self._quiz_review(state)}")
 
         return f"{feedback}\n{explain}\n\n{self._present_question()}"
+
+    @staticmethod
+    def _quiz_review(state: Dict[str, Any]) -> str:
+        """End of a quiz: every question answered wrong, with the right
+        answer, and how to study the lesson again."""
+        if not state["wrong"]:
+            return "\n\n🏆 អស្ចារ្យណាស់! ត្រូវទាំងអស់"
+        parts = [f"\n\n📌 សំណួរដែលឆ្លើយខុស ({len(state['wrong'])})៖"]
+        for num, q, chosen in state["wrong"]:
+            question = re.sub(r"\n{2,}", "\n", q["question"])
+            if "\n" in question:        # code: start on its own line, so it lines up
+                question = "\n" + question
+            question = question.replace("\n", "\n      ")
+            parts.append(f"{num}. {question}\n"
+                         f"      ❌ អ្នកឆ្លើយ: {q['options'][chosen]}\n"
+                         f"      ✅ ត្រូវជា: {q['options'][q['answer']]}")
+        lesson = TOPIC_ORDER.index(state["topic"]) + 1
+        parts.append(f"👉 វាយ {lesson} ដើម្បីរៀនមេរៀននេះឡើងវិញ ឬ /quiz {lesson} "
+                     f"ដើម្បីធ្វើ Quiz ម្តងទៀត")
+        return "\n\n".join(parts)
 
     @staticmethod
     def _render(entry: Any) -> str:
