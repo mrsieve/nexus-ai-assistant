@@ -24,7 +24,7 @@
 
 - **Lesson Mode**: រៀន Python 11 មេរៀន តាំងពីមូលដ្ឋានរហូតដល់ OOP ដោយវាយឈ្មោះមេរៀន ពាក្យគន្លឹះ ឬចុចពី Sidebar
 - **Final Projects**: 9 គម្រោង 3 កម្រិត (Beginner, Intermediate, Advanced) សម្រាប់អនុវត្តដោយខ្លួនឯង ព្រមទាំងមានកូដគំរូ
-- **Quiz Mode**: Quiz multiple-choice **10 សំណួរ** សម្រាប់មេរៀននីមួយៗ (**110 សំណួរ**សរុប) ឆ្លើយ A/B/C/D ហើយមានការពន្យល់ក្រោយចម្លើយនីមួយៗ
+- **Quiz Mode**: Quiz multiple-choice **10 សំណួរ** សម្រាប់មេរៀននីមួយៗ (**110 សំណួរ**សរុប) ឆ្លើយ A/B/C/D ហើយមានការពន្យល់ក្រោយចម្លើយនីមួយៗ។ លំដាប់សំណួរប្តូររាល់ដង
 - **Flexible Quiz Command**: ចាប់ផ្តើម Quiz បានតាមលេខ (`/quiz 5`) ឈ្មោះមេរៀន (`/quiz Data Structures`) ឬពាក្យគន្លឹះ (`/quiz for loop`)
 - **Progress Card**: `/progress` បង្ហាញកាតស្អាតមាន progress bar ស្ថិតិ ពិន្ទុ Quiz ល្អបំផុតតាមមេរៀន (ពណ៌ បៃតង/លឿង/ក្រហម) 
 - **Fix Code Mode**: Paste កូដ Python ចូល App នឹងរកកំហុស **19 ប្រភេទ** កែឲ្យស្វ័យប្រវត្តិ និងប៉ាន់ស្មាន Output
