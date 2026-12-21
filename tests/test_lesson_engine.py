@@ -16,6 +16,14 @@ from LessonCodePython.lesson_engine import (
 from LessonCodePython.theme import C
 
 
+@pytest.fixture(autouse=True)
+def fixed_quiz_order(request, monkeypatch):
+    """Keep quiz questions in file order, so tests know the answers.
+    Tests marked `shuffled` use the real, random order."""
+    if "shuffled" not in request.keywords:
+        monkeypatch.setattr(LessonEngine, "_shuffled", staticmethod(list))
+
+
 @pytest.fixture
 def engine():
     """A LessonEngine with progress AND quiz-history written to
@@ -1024,3 +1032,26 @@ def test_number_after_quiz_list_starts_that_quiz(tmp_path):
     e.get_response("/stop")
     e.get_response("5")
     assert not e.is_quiz_active() and e.progress == {"loop"}
+
+
+# ── Quiz questions come in a new order every time ─────────────────────
+@pytest.mark.shuffled
+def test_quiz_order_changes_but_questions_stay_the_same(tmp_path):
+    e = _new_engine(tmp_path)
+    original = [q["question"] for q in e.quizzes["loop"]]
+    orders = set()
+    for _ in range(20):
+        e.get_response("/quiz loop")
+        asked = [q["question"] for q in e._quiz_state["questions"]]
+        assert sorted(asked) == sorted(original)      # none missing or repeated
+        orders.add(tuple(asked))
+        e.get_response("/stop")
+    assert len(orders) > 1
+    assert [q["question"] for q in e.quizzes["loop"]] == original
+
+
+@pytest.mark.shuffled
+def test_shuffled_quiz_is_still_scored_correctly(tmp_path):
+    e = _new_engine(tmp_path)
+    e.get_response("/quiz oop")
+    assert "10/10" in _answer_all(e, correct=True)
