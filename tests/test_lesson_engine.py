@@ -1079,3 +1079,41 @@ def test_perfect_quiz_has_no_review(tmp_path):
     e.get_response("/quiz loop")
     result = _answer_all(e, correct=True)
     assert "📌" not in result and "ត្រូវទាំងអស់" in result
+
+
+# ── Answer buttons ────────────────────────────────────────────────────
+def test_answer_letters_follow_the_quiz(tmp_path):
+    e = _new_engine(tmp_path)
+    assert e.answer_letters() == []
+    e.get_response("/quiz loop")
+    assert e.answer_letters() == ["A", "B", "C", "D"]
+    saved = e.cancel_quiz()
+    assert e.answer_letters() == []
+    e.restore_quiz(saved)
+    _answer_all(e, correct=True)
+    assert e.answer_letters() == []
+
+
+# ── Sample code: letters typed where a number is needed ───────────────
+@pytest.mark.parametrize("key, answers, expected", [
+    ("calculator", ["abc", "8", "+", "", "2", "n"], "លទ្ធផល: 10.0"),
+    ("guess", ["abc", "", "42"], "អ្នកទាយ 1 ដង"),
+    ("temperature", ["1", "hot", "100", "2", "x", "32", "3"], "32.0°F = 0.0°C"),
+    ("todo", ["2", "Homework", "3", "one", "3", "1", "4"], "បានលុប: Homework"),
+    ("grade", ["2", "Dara", "A", "90", "1", "4"], "Dara: ពិន្ទុ [90]"),
+    ("bank", ["1", "Dara", "2", "Dara", "ten", "10", "3", "Dara", "x", "4", "4", "Dara", "5"],
+     "សមតុល្យ $6.00"),
+    ("library", ["2", "Book", "Bob", "3", "one", "3", "1", "Dara", "6"], "Dara បានខ្ចី Book"),
+])
+def test_sample_code_survives_letters_instead_of_numbers(
+        engine, monkeypatch, capsys, tmp_path, key, answers, expected):
+    import random
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(random, "randint", lambda a, b: 42)
+    typed = iter(answers)
+    monkeypatch.setattr("builtins.input", lambda prompt="": next(typed))
+    exec(engine.lessons["/solutions"][key]["code"], {})
+    out = capsys.readouterr().out
+    assert "សូមបញ្ចូលជាលេខ" in out
+    assert expected in out
+    assert next(typed, None) is None        # every answer was used
