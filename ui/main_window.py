@@ -232,6 +232,7 @@ class MainWindow(QMainWindow):
         )
         if reply == QMessageBox.Yes:
             self._lesson_engine.reset_progress()
+            self._lesson_panel.refresh_answers()    # a running quiz ends too
             QMessageBox.information(self, "Reset Progress", "វឌ្ឍនភាព និងប្រវត្តិ Quiz ត្រូវបានលុបចោលរួចរាល់។")
 
     def _open_settings(self):
