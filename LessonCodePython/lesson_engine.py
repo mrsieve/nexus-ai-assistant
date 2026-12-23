@@ -840,6 +840,16 @@ class LessonEngine:
         """True while a quiz is waiting for an answer."""
         return self._quiz_state is not None
 
+    def answer_letters(self) -> List[str]:
+        """Letters that answer the current quiz question (["A", "B", "C",
+        "D"]), or [] when no quiz is running. The chat shows a button for
+        each one."""
+        state = self._quiz_state
+        if state is None:
+            return []
+        options = state["questions"][state["index"]]["options"]
+        return [chr(65 + i) for i in range(len(options))]
+
     def cancel_quiz(self) -> Optional[Dict[str, Any]]:
         """End the quiz in progress without saving it (used by Clear
         Chat). Returns a copy of its state so Undo can bring it back,
