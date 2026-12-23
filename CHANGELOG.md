@@ -19,6 +19,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/), and uses
 - 🎓 Student Grade Manager sample code
 - 🏦 Bank Account System sample code
 - 📚 Library Management sample code
+- Buttons A, B, C and D above the input box answer a quiz question
 - Quiz questions come in a new order every time
 - The end of a quiz lists the questions answered wrong with the right
   answer, and how to study the lesson or take the quiz again
@@ -63,6 +64,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/), and uses
   edge of the window
 - Contact Book, Student Grade Manager and Library Management sample code
   no longer accept "," in names, which made them crash on the next start
+- Final Projects sample code asks again when letters are typed where a
+  number is needed, instead of crashing
 - About and the PDF report show version 1.4.0 (was still 1.3.0)
 
 ## [1.4.0] - November 30, 2026
