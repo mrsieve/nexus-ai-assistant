@@ -92,8 +92,17 @@ class ChatPanel(QWidget):
         self._bar = InputBar()
         self._bar.submitted.connect(self._on_send)
 
+        # Quiz answer buttons (A B C D), shown only while a quiz is running
+        self._answers = QWidget()
+        self._answers.setStyleSheet(f"background:{C['bg_main']};")
+        self._answers_lay = QHBoxLayout(self._answers)
+        self._answers_lay.setContentsMargins(16, 6, 16, 8)
+        self._answers_lay.setSpacing(8)
+
         lay.addWidget(self._scroll)
+        lay.addWidget(self._answers)
         lay.addWidget(self._bar)
+        self.refresh_answers()
 
     # ── public ───────────────────────────────────────────────────────────
     def set_placeholder(self, text: str):
@@ -112,6 +121,33 @@ class ChatPanel(QWidget):
         """Pre-fill + auto-send (used by sidebar topic shortcuts)."""
         self._on_send(text)
 
+    def refresh_answers(self):
+        """Show one button per answer of the current quiz question, or
+        hide the row when no quiz is running (always hidden in Fix Code)."""
+        while self._answers_lay.count():
+            w = self._answers_lay.takeAt(0).widget()
+            if w:
+                w.hide()
+                w.deleteLater()
+        get_letters = getattr(self._engine, "answer_letters", None)
+        letters = get_letters() if get_letters else []
+        for letter in letters:
+            btn = QPushButton(letter)
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.setFocusPolicy(Qt.NoFocus)      # keep typing in the input box
+            btn.setStyleSheet(
+                f"QPushButton {{ background:{C['bg_card']}; color:{C['text_primary']}; "
+                f"border:1px solid {C['border']}; border-radius:8px; "
+                f"padding:8px 0; font-size:{F['body']}pt; font-weight:600; }}"
+                f"QPushButton:hover {{ background:{C['accent']}; color:#ffffff; "
+                f"border:1px solid {C['accent']}; }}"
+                f"QPushButton:disabled {{ color:{C['text_muted']}; }}"
+            )
+            btn.clicked.connect(lambda _, text=letter: self._on_send(text))
+            self._answers_lay.addWidget(btn, stretch=1)
+        self._answers.setEnabled(True)
+        self._answers.setVisible(bool(letters))
+
     def clear_chat(self):
         """Remove every message bubble and reset history, then show the
         welcome message again (if this panel has one) — same state as
@@ -123,6 +159,7 @@ class ChatPanel(QWidget):
         # next message was still read as a quiz answer). Kept for Undo.
         cancel = getattr(self._engine, "cancel_quiz", None)
         self._undo_quiz = cancel() if cancel else None
+        self.refresh_answers()
 
         # A reply still being computed belongs to the old conversation:
         # drop it when it arrives instead of adding it to the new chat.
@@ -202,6 +239,7 @@ class ChatPanel(QWidget):
         restore = getattr(self._engine, "restore_quiz", None)
         if restore:
             restore(self._undo_quiz)    # the quiz continues where it was
+            self.refresh_answers()
         self._remove_banner_widgets()
         self._undo_snapshot = None
         self._undo_quiz = None
@@ -246,6 +284,7 @@ class ChatPanel(QWidget):
 
         self._add_user_bubble(text)
         self._bar.set_enabled(False)
+        self._answers.setEnabled(False)
         self._show_typing()
 
         self._thread = QThread()
@@ -274,6 +313,7 @@ class ChatPanel(QWidget):
             self._ignore_next_reply = False
         else:
             self._add_ai_bubble(text)
+        self.refresh_answers()
         self._bar.set_enabled(True)
         self._bar.focus()
 
