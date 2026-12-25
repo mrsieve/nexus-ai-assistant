@@ -60,6 +60,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/), and uses
   early); a long reply is shown from its first line
 - Code blocks show all their lines, and get a scroll bar when a line is
   too wide (long code and errors were cut off without any sign)
+- The `/progress` card fits small windows and large font sizes; its
+  right side was cut off
 - Long Khmer phrases wrap instead of pushing messages past the right
   edge of the window
 - Contact Book, Student Grade Manager and Library Management sample code
