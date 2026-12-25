@@ -515,13 +515,13 @@ def test_progress_stat_values_share_one_style(engine):
     assert result.count(style) == 3          # same font, size, weight
     # each number is its own paragraph, not sharing a line with its label
     assert result.count('<br>') == 0
-    assert "ពិន្ទុមធ្យមសរុប" in result
+    assert "ពិន្ទុមធ្យមសរុប" in result.replace("\u200b", "")
 
 
 def test_progress_table_headings(engine):
     result = engine.get_response("/progress")
-    assert "<b>មេរៀនមានដូចខាងក្រោម៖</b>" in result
-    assert "<b>ចំនួនភាគរយនៃការតេស្ត</b>" in result
+    assert "<b>មេរៀនមានដូចខាងក្រោម៖</b>" in result.replace("\u200b", "")
+    assert "<b>ចំនួនភាគរយនៃការតេស្ត</b>" in result.replace("\u200b", "")
 
 
 def test_quiz_header_is_one_line_with_question_number(engine):
