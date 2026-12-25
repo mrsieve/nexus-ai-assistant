@@ -25,15 +25,19 @@ _KHMER_RUN_RE = re.compile(r"[\u1780-\u17D3\u17D7\u17DD]+")
 _KHMER_BREAK_RE = re.compile(
     r"(?<=[\u1780-\u17DD])(?<!\u17D2)(?=[\u1780-\u17B3])")
 _LONG_KHMER = 12    # letters (with their vowels/subscripts) in one phrase
+_LONG_KHMER_IN_TABLE = 6    # table columns are much narrower
 
 
 def _allow_khmer_wrap(text: str) -> str:
     """Mark places where a very long Khmer phrase may wrap, using
     invisible zero-width spaces between whole letters. Shorter phrases
-    are left alone, so normal text looks the same."""
+    are left alone, so normal text looks the same. In a message with a
+    table (the /progress card) shorter phrases may wrap too; Qt only
+    does so when the columns don't fit side by side."""
+    longest = _LONG_KHMER_IN_TABLE if "<table" in text else _LONG_KHMER
     def mark(m) -> str:
         marked, count = _KHMER_BREAK_RE.subn("\u200b", m.group(0))
-        return marked if count >= _LONG_KHMER else m.group(0)
+        return marked if count >= longest else m.group(0)
     return _KHMER_RUN_RE.sub(mark, text)
 
 
