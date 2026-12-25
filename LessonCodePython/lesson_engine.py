@@ -595,21 +595,26 @@ class LessonEngine:
         bar = (f'<table width="100%" cellspacing="0" cellpadding="0">'
                f'<tr>{bar_cells}</tr></table>')
 
+        # Khmer has no spaces between words, so mark ("|") where these
+        # labels may wrap when the window is narrow.
+        def words(marked: str) -> str:
+            return marked.replace("|", "\u200b")
+
         def stat(value: str, label: str) -> str:
             # Number and label are separate paragraphs, and the number has
             # its own font: in one paragraph, Windows drew the digits with
             # the font of the label next to them, so a Khmer label gave
             # "1/11" a different look from "2/11" beside a Latin label.
-            return (f'<td align="center" width="33%" bgcolor="{c["bg_main"]}" style="padding:8px;">'
+            return (f'<td align="center" width="33%" bgcolor="{c["bg_main"]}" style="padding:8px 4px;">'
                     f'<p style="margin:0; font-family:{STAT_FONT}; font-size:16pt; '
                     f'font-weight:400; color:{text};">{value}</p>'
                     f'<p style="margin:0; color:{muted};">{label}</p></td>')
 
         avg = s["best_average_pct"]
-        stats = ('<table width="100%" cellspacing="8" cellpadding="0" style="margin-top:6px;"><tr>'
-                 + stat(f"{done}/{total}", "មេរៀនរៀនរួច")
+        stats = ('<table width="100%" cellspacing="6" cellpadding="0" style="margin-top:6px;"><tr>'
+                 + stat(f"{done}/{total}", words("មេរៀន|រៀន|រួច"))
                  + stat(f'{s["quiz_topics_done"]}/{total}', "Quiz បានធ្វើ")
-                 + stat(f"{avg}%" if avg is not None else "–", "ពិន្ទុមធ្យមសរុប")
+                 + stat(f"{avg}%" if avg is not None else "–", words("ពិន្ទុ|មធ្យម|សរុប"))
                  + "</tr></table>")
 
         rows = []
@@ -628,8 +633,8 @@ class LessonEngine:
         # Headings in their own table: a long heading spanning the narrow
         # ✔ and number columns made Qt widen them and shift every row.
         headings = (f'<table width="100%" cellspacing="0" cellpadding="0"><tr>'
-                    f'<td style="padding:4px; color:{muted};"><b>មេរៀនមានដូចខាងក្រោម៖</b></td>'
-                    f'<td align="right" style="padding:4px; color:{muted};"><b>ចំនួនភាគរយនៃការតេស្ត</b></td>'
+                    f'<td style="padding:4px; color:{muted};"><b>{words("មេរៀន|មាន|ដូច|ខាងក្រោម៖")}</b></td>'
+                    f'<td align="right" style="padding:4px; color:{muted};"><b>{words("ចំនួន|ភាគរយ|នៃ|ការតេស្ត")}</b></td>'
                     f'</tr></table>')
         table = (headings + '<table width="100%" cellspacing="0" cellpadding="0">'
                  + "".join(rows) + "</table>")
