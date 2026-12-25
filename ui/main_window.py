@@ -10,6 +10,7 @@ from PyQt5.QtWidgets import (
 )
 from PyQt5.QtGui import QKeySequence
 
+from LessonCodePython.settings_manager import load_settings
 from LessonCodePython.theme import C, build_palette
 from LessonCodePython.lesson_engine import LessonEngine
 from LessonCodePython.version import __version__
@@ -51,7 +52,6 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("Nexus AI — Python Assistant")
         self.resize(1000, 720)
-        self.setMinimumSize(800, 540)
         self._build()
         # Shortcuts belong to the window itself, so they're created once
         # here, NOT in _build(): _build() runs again on every theme
@@ -61,6 +61,10 @@ class MainWindow(QMainWindow):
 
     def _build(self):
         """Build."""
+        # Bigger text needs a wider window, or the chat gets cut off.
+        extra = max(load_settings()["font_scale"] - 1.0, 0.0)
+        self.setMinimumSize(800 + round(400 * extra), 540)
+
         root = QWidget()
         root.setStyleSheet(f"background:{C['bg_main']};")
         self.setCentralWidget(root)
